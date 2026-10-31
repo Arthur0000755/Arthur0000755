@@ -47,7 +47,8 @@ O diagnóstico marca o HD mecânico como a principal causa de lentidão. Trocar 
 Passo a passo no `Otimizar-Jogos.ps1`:
 
 1. **[1] Verificação**: aponta o que mais rouba FPS. Monitor rodando em 60 Hz sendo de 144 Hz, memória sem XMP/EXPO, um pente só (single channel), driver de vídeo antigo, notebook na bateria ou jogo na placa integrada.
-2. **[2] Medir FPS (antes)**: com o jogo aberto, grava o FPS médio e o *1% low* por 60 s usando o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel. Ele é baixado na primeira vez; para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
+2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
+   - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
 3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, prioridade de CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos em janela, mouse sem aceleração e plano de energia Desempenho Máximo.
 4. Reiniciar.
 5. **[2] Medir FPS (depois)**: o script mostra a diferença em % em relação ao "antes".

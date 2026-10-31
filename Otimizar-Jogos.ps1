@@ -7,8 +7,9 @@
     [1] Verificação do PC gamer: encontra o que mais rouba FPS (monitor em 60 Hz,
         XMP/EXPO desligado, memória em single channel, driver de vídeo antigo,
         notebook na bateria ou jogando na placa de vídeo integrada etc.)
-    [2] Medir FPS: grava o FPS médio e o 1% low de um jogo aberto usando o
-        PresentMon (ferramenta gratuita e oficial da Intel). Meça ANTES e DEPOIS.
+    [2] Medir FPS: mostra um contador de FPS ao vivo por cima do jogo e grava o
+        FPS médio e o 1% low até você apertar Ctrl+Shift+F (ou fechar o jogo).
+        Usa o PresentMon (ferramenta gratuita e oficial da Intel). Meça ANTES e DEPOIS.
     [3] Otimizações para jogos: Modo de Jogo, Game DVR desligado, prioridade de
         CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos
         em janela, aceleração do mouse desligada e plano de energia.
@@ -230,6 +231,324 @@ public static class KitTela {
 }
 
 # ---------------------------------------------------------------------------
+# Contador de FPS ao vivo (compilado só na hora de medir)
+# ---------------------------------------------------------------------------
+$Script:CodigoFps = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+// Recebe as linhas CSV do PresentMon (uma por quadro) e calcula o FPS.
+public class KitFpsDados {
+    private readonly object trava = new object();
+    private readonly Dictionary<string, List<double>> porSwapChain = new Dictionary<string, List<double>>();
+    private readonly List<string> erros = new List<string>();
+    private bool cabecalhoLido;
+    private int colunaTempo = -1;
+    private int colunaSwapChain = -1;
+    public string MotivoFim = "";
+
+    public void ProcessarLinha(string linha) {
+        if (string.IsNullOrEmpty(linha)) return;
+        string[] campos = linha.Split(',');
+        lock (trava) {
+            if (!cabecalhoLido) {
+                // PresentMon 1.x usa "MsBetweenPresents"; o 2.x usa "FrameTime".
+                for (int i = 0; i < campos.Length; i++) {
+                    string nome = campos[i].Trim();
+                    if (nome.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase)) colunaTempo = i;
+                    if (nome == "SwapChainAddress") colunaSwapChain = i;
+                }
+                if (colunaTempo < 0) {
+                    for (int i = 0; i < campos.Length; i++) {
+                        if (campos[i].Trim() == "FrameTime") colunaTempo = i;
+                    }
+                }
+                if (colunaTempo >= 0) cabecalhoLido = true;
+                else AdicionarErroSemTrava(linha);
+                return;
+            }
+            if (campos.Length <= colunaTempo) return;
+            double ms;
+            if (!double.TryParse(campos[colunaTempo], NumberStyles.Float, CultureInfo.InvariantCulture, out ms) || ms <= 0) return;
+            string swapChain = (colunaSwapChain >= 0 && campos.Length > colunaSwapChain) ? campos[colunaSwapChain] : "";
+            List<double> lista;
+            if (!porSwapChain.TryGetValue(swapChain, out lista)) {
+                lista = new List<double>();
+                porSwapChain[swapChain] = lista;
+            }
+            lista.Add(ms);
+        }
+    }
+
+    public void AdicionarErro(string linha) {
+        lock (trava) { AdicionarErroSemTrava(linha); }
+    }
+
+    private void AdicionarErroSemTrava(string linha) {
+        if (erros.Count < 20 && !string.IsNullOrWhiteSpace(linha)) erros.Add(linha.Trim());
+    }
+
+    public string[] Erros() {
+        lock (trava) { return erros.ToArray(); }
+    }
+
+    // O jogo pode ter mais de uma swapchain (ex.: launcher); usa a com mais quadros.
+    private List<double> Principal() {
+        List<double> melhor = null;
+        foreach (List<double> l in porSwapChain.Values) {
+            if (melhor == null || l.Count > melhor.Count) melhor = l;
+        }
+        return melhor;
+    }
+
+    private static int InicioAposAquecimento(List<double> l, double aquecimentoMs) {
+        double acumulado = 0;
+        for (int i = 0; i < l.Count; i++) {
+            if (acumulado >= aquecimentoMs) return i;
+            acumulado += l[i];
+        }
+        return l.Count;
+    }
+
+    public int Quadros {
+        get { lock (trava) { List<double> l = Principal(); return l == null ? 0 : l.Count; } }
+    }
+
+    // FPS do último segundo, calculado pelos próprios tempos de quadro.
+    public double FpsAtual() {
+        lock (trava) {
+            List<double> l = Principal();
+            if (l == null || l.Count == 0) return 0;
+            double soma = 0; int n = 0;
+            for (int i = l.Count - 1; i >= 0 && soma < 1000; i--) { soma += l[i]; n++; }
+            return n * 1000.0 / soma;
+        }
+    }
+
+    public double MediaSessao(double aquecimentoMs) {
+        lock (trava) {
+            List<double> l = Principal();
+            if (l == null) return 0;
+            int inicio = InicioAposAquecimento(l, aquecimentoMs);
+            double soma = 0;
+            for (int i = inicio; i < l.Count; i++) soma += l[i];
+            return soma > 0 ? (l.Count - inicio) * 1000.0 / soma : 0;
+        }
+    }
+
+    // 1% low dos últimos N ms (janela móvel, para o contador ao vivo).
+    public double Low1Recente(double janelaMs) {
+        List<double> janela = new List<double>();
+        lock (trava) {
+            List<double> l = Principal();
+            if (l == null) return 0;
+            double soma = 0;
+            for (int i = l.Count - 1; i >= 0 && soma < janelaMs; i--) { soma += l[i]; janela.Add(l[i]); }
+        }
+        return Low1(janela.ToArray());
+    }
+
+    public double[] Tempos(double aquecimentoMs) {
+        lock (trava) {
+            List<double> l = Principal();
+            if (l == null) return new double[0];
+            int inicio = InicioAposAquecimento(l, aquecimentoMs);
+            return l.GetRange(inicio, l.Count - inicio).ToArray();
+        }
+    }
+
+    // "1% low": FPS médio dos 1% quadros mais lentos. Pega cada travadinha,
+    // ao contrário do percentil 99, que pode ignorá-las quando são poucas.
+    public static double Low1(double[] tempos) {
+        if (tempos.Length < 10) return 0;
+        double[] ordenados = (double[])tempos.Clone();
+        Array.Sort(ordenados);
+        Array.Reverse(ordenados);
+        int quantidade = Math.Max(1, (int)Math.Ceiling(ordenados.Length * 0.01));
+        double soma = 0;
+        for (int i = 0; i < quantidade; i++) soma += ordenados[i];
+        return 1000.0 * quantidade / soma;
+    }
+}
+
+// Contador de FPS sempre visível por cima do jogo. Não rouba o foco e deixa
+// os cliques passarem para o jogo. Encerra com Ctrl+Shift+F ou ao fechar o jogo.
+public class KitFpsOverlay : Form {
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modificadores, uint tecla);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr depoisDe, int x, int y, int cx, int cy, uint flags);
+
+    const int WM_HOTKEY = 0x0312;
+    const uint MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_NOREPEAT = 0x4000, TECLA_F = 0x46;
+    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+    private readonly KitFpsDados dados;
+    private readonly Process presentMon;
+    private readonly int limiteSegundos;
+    private readonly bool cantoDireito;
+    private readonly Stopwatch relogio = Stopwatch.StartNew();
+    private readonly Label rotuloFps = new Label();
+    private readonly Label rotuloInfo = new Label();
+    private readonly Timer temporizador = new Timer();
+    private bool atalhoRegistrado;
+    public string MotivoFim = "janela fechada";
+
+    public KitFpsOverlay(KitFpsDados dados, Process presentMon, int limiteSegundos, bool cantoDireito) {
+        this.dados = dados;
+        this.presentMon = presentMon;
+        this.limiteSegundos = limiteSegundos;
+        this.cantoDireito = cantoDireito;
+
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+        BackColor = Color.Black;
+        Opacity = 0.8;
+
+        rotuloFps.AutoSize = true;
+        rotuloFps.Font = new Font("Segoe UI", 18f, FontStyle.Bold);
+        rotuloFps.ForeColor = Color.White;
+        rotuloFps.Location = new Point(8, 2);
+        rotuloFps.Text = "Aguardando o jogo...";
+
+        rotuloInfo.AutoSize = true;
+        rotuloInfo.Font = new Font("Segoe UI", 9f);
+        rotuloInfo.ForeColor = Color.Gainsboro;
+        rotuloInfo.Location = new Point(10, 36);
+
+        Controls.Add(rotuloFps);
+        Controls.Add(rotuloInfo);
+
+        temporizador.Interval = 500;
+        temporizador.Tick += delegate { Atualizar(); };
+        Ajustar();
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams {
+        get {
+            CreateParams cp = base.CreateParams;
+            // WS_EX_TRANSPARENT (cliques atravessam), WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_NOACTIVATE
+            cp.ExStyle |= 0x20 | 0x80 | 0x8 | 0x08000000;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        atalhoRegistrado = RegisterHotKey(Handle, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, TECLA_F);
+        temporizador.Start();
+        Atualizar();
+    }
+
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == WM_HOTKEY) {
+            MotivoFim = "atalho Ctrl+Shift+F";
+            Close();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+        temporizador.Stop();
+        if (atalhoRegistrado) UnregisterHotKey(Handle, 1);
+        base.OnFormClosed(e);
+    }
+
+    private void Ajustar() {
+        int largura = Math.Max(rotuloFps.Right, rotuloInfo.Right) + 12;
+        int altura = rotuloInfo.Bottom + 6;
+        ClientSize = new Size(largura, altura);
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        int x = cantoDireito ? area.Right - Width - 12 : area.Left + 12;
+        Location = new Point(x, area.Top + 12);
+    }
+
+    private void Atualizar() {
+        if (presentMon.HasExited) {
+            MotivoFim = dados.Quadros > 0 ? "jogo fechado" : "o PresentMon encerrou";
+            Close();
+            return;
+        }
+        TimeSpan decorrido = relogio.Elapsed;
+        if (limiteSegundos > 0 && decorrido.TotalSeconds >= limiteSegundos) {
+            MotivoFim = "tempo definido atingido";
+            Close();
+            return;
+        }
+
+        string tempo = string.Format("{0}:{1:00}", (int)decorrido.TotalMinutes, decorrido.Seconds);
+        string dica = atalhoRegistrado ? "Ctrl+Shift+F encerra" : "feche o jogo para encerrar";
+        if (dados.Quadros == 0) {
+            rotuloFps.Text = "Aguardando o jogo...";
+            rotuloFps.ForeColor = Color.White;
+            rotuloInfo.Text = tempo + "  -  " + dica;
+        } else {
+            double fps = dados.FpsAtual();
+            double media = dados.MediaSessao(5000);
+            double low = dados.Low1Recente(30000);
+            rotuloFps.Text = string.Format(CultureInfo.InvariantCulture, "{0:0} FPS", fps);
+            rotuloFps.ForeColor = fps >= 60 ? Color.LimeGreen : (fps >= 30 ? Color.Gold : Color.Tomato);
+            string info = string.Format("média {0}  -  1% low {1}  -  {2}",
+                media > 0 ? media.ToString("0") : "--", low > 0 ? low.ToString("0") : "--", tempo);
+            if (decorrido.TotalSeconds < 15) info += "\n" + dica;
+            rotuloInfo.Text = info;
+        }
+        Ajustar();
+        // Alguns jogos tentam ficar por cima; reafirma a posição sem roubar o foco.
+        SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+    }
+
+    public static KitFpsDados Executar(string caminhoPresentMon, string exeJogo, int limiteSegundos, bool cantoDireito) {
+        KitFpsDados dados = new KitFpsDados();
+        ProcessStartInfo info = new ProcessStartInfo(caminhoPresentMon,
+            "--process_name \"" + exeJogo + "\" --output_stdout --stop_existing_session --terminate_on_proc_exit");
+        info.UseShellExecute = false;
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        info.CreateNoWindow = true;
+
+        Process processo = new Process();
+        processo.StartInfo = info;
+        processo.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) dados.ProcessarLinha(e.Data); };
+        processo.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) dados.AdicionarErro(e.Data); };
+        processo.Start();
+        processo.BeginOutputReadLine();
+        processo.BeginErrorReadLine();
+
+        KitFpsOverlay janela = new KitFpsOverlay(dados, processo, limiteSegundos, cantoDireito);
+        Application.Run(janela);
+
+        try {
+            if (!processo.HasExited) processo.Kill();
+            processo.WaitForExit(3000);
+        } catch (Exception) { }
+        dados.MotivoFim = janela.MotivoFim;
+        return dados;
+    }
+}
+'@
+
+function Initialize-ContadorFps {
+    if ('KitFpsOverlay' -as [type]) { return $true }
+    try {
+        Add-Type -TypeDefinition $Script:CodigoFps -ReferencedAssemblies System.Windows.Forms, System.Drawing -ErrorAction Stop
+        return $true
+    } catch {
+        Write-Log "Não foi possível preparar o contador de FPS: $($_.Exception.Message)" 'ERRO'
+        return $false
+    }
+}
+
+# ---------------------------------------------------------------------------
 # [1] Verificação do PC gamer
 # ---------------------------------------------------------------------------
 function Invoke-Verificacao {
@@ -401,69 +720,68 @@ function Get-Historico {
 function Measure-Fps {
     $presentMon = Get-PresentMon
     if (-not $presentMon) { return }
+    if (-not (Initialize-ContadorFps)) { return }
 
     Write-Host ''
     Write-Host 'COMO MEDIR CERTO:' -ForegroundColor Yellow
     Write-Host '  - Abra o jogo e entre na partida/mapa ANTES de continuar.'
     Write-Host '  - Use SEMPRE a mesma cena, resolução e configurações gráficas no antes e no depois.'
     Write-Host '  - Desligue V-Sync e limitador de FPS, senão o FPS fica travado e não dá para comparar.'
+    Write-Host '  - O contador aparece por cima do jogo no modo "Janela sem bordas" / "Tela cheia sem bordas".'
+    Write-Host '    Em "Tela cheia exclusiva" ele pode ficar escondido, mas a medição continua normalmente.'
     $exe = Select-ProcessoJogo
     if (-not $exe) { return }
 
-    $segundos = Read-Host 'Duração da medição em segundos [60]'
-    if ($segundos -notmatch '^\d+$') { $segundos = 60 }
+    $limite = Read-Host 'Parar sozinho depois de quantos segundos? [ENTER = só quando eu parar]'
+    $limite = if ($limite -match '^\d+$') { [int]$limite } else { 0 }
+    $canto = Read-Host 'Posição do contador: [1] canto superior esquerdo  [2] canto superior direito  [1]'
+    $direita = $canto -eq '2'
+
     $historico = Get-Historico
     $padrao = if (@($historico | Where-Object Jogo -eq $exe).Count -gt 0) { 'depois' } else { 'antes' }
     $rotulo = Read-Host "Nome desta medição [$padrao]"
     if ([string]::IsNullOrWhiteSpace($rotulo)) { $rotulo = $padrao }
 
-    $csv = Join-Path $Script:DataDir ('fps-{0}-{1:yyyyMMdd-HHmmss}.csv' -f ($exe -replace '\.exe$', ''), (Get-Date))
     Write-Host ''
-    Write-Host ">> Volte para o jogo AGORA. A gravação começa em 10 segundos e dura $segundos s." -ForegroundColor Green
-    & $presentMon --process_name $exe --output_file $csv --delay 10 --timed $segundos --terminate_after_timed --stop_existing_session | Out-Null
-    Write-Host '>> Gravação concluída. Pode voltar para esta janela.' -ForegroundColor Green
+    Write-Host '>> Volte para o jogo: o contador de FPS aparece no canto da tela.' -ForegroundColor Green
+    Write-Host '>> Para encerrar, aperte Ctrl+Shift+F (ou feche o jogo).' -ForegroundColor Green
+    Write-Host '>> Os primeiros 5 segundos não entram na média (tempo de voltar para o jogo).' -ForegroundColor Gray
+    Write-Log "Medição de FPS iniciada: $exe ($rotulo)"
+    $dados = [KitFpsOverlay]::Executar($presentMon, $exe, $limite, $direita)
+    Write-Log "Medição encerrada: $($dados.MotivoFim)."
 
-    if (-not (Test-Path $csv)) {
-        Write-Log 'Nenhum quadro foi gravado. Confira se o nome do .exe está certo e se o jogo estava em primeiro plano.' 'ERRO'
+    $tempos = $dados.Tempos(5000)
+    if ($tempos.Count -lt 10) {
+        if ($dados.Quadros -eq 0) {
+            Write-Log 'Nenhum quadro foi gravado. Confira se o jogo escolhido estava aberto.' 'ERRO'
+            $erros = $dados.Erros()
+            if ($erros.Count -gt 0) {
+                Write-Host 'Mensagens do PresentMon:' -ForegroundColor Yellow
+                foreach ($linha in $erros) { Write-Host "  $linha"; Write-Log "  PresentMon: $linha" }
+            }
+        } else {
+            Write-Log 'Medição muito curta (menos de 5 s de jogo). Meça novamente por mais tempo.' 'ERRO'
+        }
         return
     }
-    $linhas = @(Import-Csv $csv)
-    if ($linhas.Count -lt 10) { Write-Log 'Poucos quadros gravados; meça novamente.' 'ERRO'; return }
 
-    # PresentMon 1.x usa "MsBetweenPresents"; o 2.x usa "FrameTime".
-    $colunas = $linhas[0].PSObject.Properties.Name
-    $coluna = @('MsBetweenPresents', 'FrameTime', 'msBetweenPresents') | Where-Object { $colunas -contains $_ } | Select-Object -First 1
-    if (-not $coluna) { Write-Log 'Formato do arquivo do PresentMon não reconhecido.' 'ERRO'; return }
-
-    # O jogo pode ter mais de uma "swapchain"; usa a principal (com mais quadros).
-    if ($colunas -contains 'SwapChainAddress') {
-        $linhas = @(($linhas | Group-Object SwapChainAddress | Sort-Object Count -Descending | Select-Object -First 1).Group)
-    }
-    $cultura = [Globalization.CultureInfo]::InvariantCulture
-    $tempos = New-Object System.Collections.Generic.List[double]
-    foreach ($l in $linhas) {
-        $v = 0.0
-        if ([double]::TryParse([string]$l.$coluna, [Globalization.NumberStyles]::Float, $cultura, [ref]$v) -and $v -gt 0) { $tempos.Add($v) }
-    }
-    if ($tempos.Count -lt 10) { Write-Log 'Poucos quadros válidos; meça novamente.' 'ERRO'; return }
-
-    $soma = ($tempos | Measure-Object -Sum).Sum
-    $ordenados = @($tempos | Sort-Object)
-    $p99 = $ordenados[[math]::Min($ordenados.Count - 1, [int][math]::Floor($ordenados.Count * 0.99))]
+    $soma = [System.Linq.Enumerable]::Sum($tempos)
     $resultado = [pscustomobject]@{
-        Jogo    = $exe
-        Rotulo  = $rotulo
-        Data    = (Get-Date).ToString('dd/MM/yyyy HH:mm')
+        Jogo     = $exe
+        Rotulo   = $rotulo
+        Data     = (Get-Date).ToString('dd/MM/yyyy HH:mm')
         FpsMedio = [math]::Round(1000 * $tempos.Count / $soma, 1)
-        Low1    = [math]::Round(1000 / $p99, 1)
-        Quadros = $tempos.Count
+        Low1     = [math]::Round([KitFpsDados]::Low1($tempos), 1)
+        Quadros  = $tempos.Count
+        Segundos = [math]::Round($soma / 1000)
     }
 
     $novoHistorico = @($historico) + $resultado
     ConvertTo-Json -InputObject $novoHistorico -Depth 3 | Set-Content -Path $Script:FpsFile -Encoding UTF8
 
     Write-Host ''
-    Write-Log ("{0} [{1}]: FPS médio {2}  |  1% low {3}  ({4} quadros)" -f $exe, $rotulo, $resultado.FpsMedio, $resultado.Low1, $resultado.Quadros) 'OK'
+    Write-Log ("{0} [{1}]: FPS médio {2}  |  1% low {3}  ({4} s, {5} quadros)" -f `
+        $exe, $rotulo, $resultado.FpsMedio, $resultado.Low1, $resultado.Segundos, $resultado.Quadros) 'OK'
     Show-Historico -Jogo $exe
 }
 
@@ -492,7 +810,7 @@ function Show-Historico([string]$Jogo) {
         }
     }
     Write-Host ''
-    Write-Host '"1% low" = FPS nos piores momentos. Quanto mais perto do médio, menos travadinhas.' -ForegroundColor Gray
+    Write-Host '"1% low" = FPS médio dos 1% quadros mais lentos. Quanto mais perto do médio, menos travadinhas.' -ForegroundColor Gray
 }
 
 # ---------------------------------------------------------------------------
@@ -684,7 +1002,7 @@ do {
     Write-Host '  Passo a passo: 1 -> 2 (antes) -> 3 -> reiniciar -> 2 (depois)' -ForegroundColor Gray
     Write-Host ''
     Write-Host '  [1] Verificação do PC gamer (o que está limitando o FPS)' -ForegroundColor Green
-    Write-Host '  [2] Medir FPS de um jogo'
+    Write-Host '  [2] Medir FPS de um jogo (contador ao vivo na tela)'
     Write-Host '  [3] Aplicar otimizações para jogos'
     Write-Host '  [4] Forçar um jogo a usar a placa de vídeo dedicada'
     Write-Host '  [5] Integridade de Memória (VBS) - avançado'
