@@ -22,7 +22,7 @@ powershell -ExecutionPolicy Bypass -File .\Otimizar-Windows.ps1
 | `Otimizar-Windows.ps1` | Deixa o Windows mais leve: serviços, telemetria, bloatware, efeitos visuais, disco | Sim, e é reversível |
 | `Reparar-Windows.ps1` | DISM + SFC, CHKDSK, reset do Windows Update, reset de rede e troca de DNS | Sim |
 | `Pos-Formatacao.ps1` | Instala programas pelo winget e atualiza todos de uma vez | Sim |
-| `Otimizar-Jogos.ps1` | Verifica o que limita o FPS, aplica ajustes para jogos e **mede o FPS antes e depois** | Sim, e é reversível |
+| `Otimizar-Jogos.ps1` | Verifica o que limita o FPS, aplica ajustes para jogos (inclusive pela RAM), Modo Sessão de Jogo e **mede o FPS antes e depois** | Sim, e é reversível |
 | `Limpeza-Profunda.ps1` | Remove temporários, logs antigos, cache do Windows Update e Lixeira, com log detalhado | Sim (apaga arquivos) |
 
 ### Fluxo sugerido para um cliente
@@ -46,22 +46,72 @@ O diagnóstico marca o HD mecânico como a principal causa de lentidão. Trocar 
 
 Passo a passo no `Otimizar-Jogos.ps1`:
 
-1. **[1] Verificação**: aponta o que mais rouba FPS. Monitor rodando em 60 Hz sendo de 144 Hz, memória sem XMP/EXPO, um pente só (single channel), driver de vídeo antigo, notebook na bateria ou jogo na placa integrada.
+1. **[1] Verificação**: aponta o que mais rouba FPS.
+   - Hardware e configuração: monitor rodando em 60 Hz sendo de 144 Hz, memória sem XMP/EXPO, um pente só (single channel), Resizable BAR desligado e driver de vídeo antigo.
+   - Notebook: rodando na bateria ou jogando na placa integrada.
+   - Disco e Windows: jogos instalados em HD mecânico, memória virtual desativada e Windows priorizando "serviços em segundo plano".
 2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
    - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
-3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, prioridade de CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos em janela, mouse sem aceleração e plano de energia Desempenho Máximo.
+3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, prioridade de CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e o **perfil de memória pela RAM** (veja abaixo).
 4. Reiniciar.
-5. **[2] Medir FPS (depois)**: o script mostra a diferença em % em relação ao "antes".
+5. **[4] Modo Sessão de Jogo** + **[2] Medir FPS (depois)**: o script mostra a diferença em % em relação ao "antes".
 
 Para comparar de forma justa, use a mesma cena, resolução e configuração gráfica, e deixe V-Sync e limitador de FPS desligados.
 
-Seja honesto com o cliente: os ajustes do Windows costumam dar de 0 a 10% de FPS médio, e a melhora maior aparece no *1% low*, ou seja, menos travadinhas. Os ganhos grandes vêm do que a verificação aponta:
+### Modo Sessão de Jogo [4]
+
+Ele abre numa janela separada, então o menu continua livre para medir o FPS ao mesmo tempo. Enquanto o jogo está aberto, a sessão:
+
+- dá prioridade Alta de CPU ao jogo e impede o Windows de economizar energia nele;
+- baixa a prioridade de launchers (Epic, EA, Ubisoft, Battle.net, Steam), navegadores, OneDrive/Google Drive e Teams. Com até 16 GB de RAM, também tira esses programas da memória;
+- pausa o Windows Update, o BITS e a Otimização de Entrega. Se o Windows estiver em HD, pausa também a indexação. Se uma atualização estiver sendo instalada, o Windows Update não é pausado;
+- com até 16 GB de RAM, **libera a memória em espera** quando a RAM livre acaba (o mesmo que o ISLC faz). Isso reduz as travadas em jogos que enchem a RAM;
+- mede a temperatura e mostra no fim se a **CPU ou a GPU perdeu velocidade por esquentar**. A GPU só é medida em placas NVIDIA.
+
+Quando o jogo fecha, tudo volta ao normal sozinho, e nada fica alterado. Se a janela for fechada no X, os serviços pausados voltam na próxima vez que o script abrir. Para iniciar direto: `.\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe`.
+
+### Perfil de memória pela RAM
+
+A opção [3] detecta a RAM instalada e ajusta:
+
+| RAM | Ajuste |
+|---|---|
+| Até 8 GB | Compressão de memória ligada, para usar menos o disco. Se o SysMain estiver desativado, ele é religado, porque a compressão depende dele |
+| 12 a 24 GB | Compressão de memória ligada (padrão do Windows) |
+| 32 GB ou mais | Compressão de memória desligada, porque só gasta CPU |
+| Todas | Memória virtual de volta para "gerenciada pelo Windows" se estiver desativada ou pequena demais. Serviços agrupados em menos processos `svchost` |
+
+Agrupar os serviços diminui bastante o número de processos no Gerenciador de Tarefas, mas quase não muda o FPS. O ganho real com pouca RAM vem do Modo Sessão de Jogo.
+
+### Prioridade permanente [5]
+
+Grava no registro, em `Image File Execution Options\jogo.exe\PerfOptions`, para o Windows abrir o jogo **sempre** com prioridade "Acima do normal" ou "Alta", sem nenhum programa rodando junto.
+
+### Avançado [8]
+
+Os ganhos aqui são pequenos, de 0 a 3%. Cada ajuste explica o que faz, pergunta antes e entra no **[R] Restaurar**:
+
+- Integridade de Memória (VBS/HVCI)
+- Modo MSI da placa de vídeo
+- `Win32PrioritySeparation` em 0x26
+- Resolução de timer global (Windows 11)
+- Desligar o Power Throttling
+- Exclusão do Defender para as pastas de jogos
+
+### Seja honesto com o cliente
+
+Os ajustes do Windows costumam dar de 0 a 10% de FPS médio, e a melhora maior aparece no *1% low*, ou seja, menos travadinhas. Os ganhos grandes vêm do que a verificação aponta:
 
 - Monitor na taxa de atualização certa
 - XMP/EXPO ativado na BIOS
 - Dual channel
+- Resizable BAR ligado
 - Driver de vídeo atualizado
+- Jogos em SSD
+- Temperatura sob controle: limpeza e pasta térmica
 - No notebook, jogar na tomada e na placa dedicada
+
+O script **não** faz o que costuma piorar ou deixar o PC inseguro: desligar a memória virtual, desligar as proteções contra Spectre/Meltdown, usar "limpadores de RAM" em loop ou aplicar ajustes de rede como Nagle/TcpAckFrequency, que não mudam nada nos jogos atuais.
 
 ## Limpeza profunda
 
@@ -107,6 +157,7 @@ O script não entra em atalhos de pasta (junções e links simbólicos), para nu
 .\Diagnostico-PC.ps1 -Pasta E:\Relatorios          # salva o relatório no pendrive
 .\Reparar-Windows.ps1 -Completo                    # DISM + SFC + CHKDSK sem perguntas
 .\Pos-Formatacao.ps1 -Basico                       # instala o pacote básico
+.\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe           # Modo Sessão de Jogo direto
 ```
 
 ## Observações
