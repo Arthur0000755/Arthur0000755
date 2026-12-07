@@ -18,11 +18,14 @@
         baixa a prioridade de launchers/navegadores, pausa o Windows Update,
         libera a memória em espera (PCs com até 16 GB) e mede a temperatura.
         Tudo volta ao normal quando o jogo fecha.
+        No modo automático, uma tarefa agendada (escondida) inicia a sessão
+        sozinha sempre que um jogo abre.
     [5] Prioridade de CPU permanente para um jogo (pelo registro).
     [6] Forçar um jogo a usar a placa de vídeo dedicada (notebooks).
     [7] Histórico de medições, com a comparação antes x depois.
     [8] Avançado: VBS/HVCI, modo MSI, Win32PrioritySeparation, timer global,
         Power Throttling e exclusão do Defender.
+    [9] Modo automático: liga/desliga a tarefa agendada da sessão de jogo.
     [R] Restaurar: desfaz tudo o que este script alterou.
 
     O backup fica em %ProgramData%\OtimizadorWindows\backup-jogos.json.
@@ -33,12 +36,16 @@
 .PARAMETER SessaoJogo
     Inicia direto o Modo Sessão de Jogo para o executável informado (ex.: cs2.exe).
 
+.PARAMETER Monitor
+    Uso interno do modo automático: fica esperando um jogo abrir e inicia a
+    sessão sozinho. É executado escondido pela tarefa agendada.
+
 .EXAMPLE
     .\Otimizar-Jogos.ps1
     .\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe
 #>
 [CmdletBinding()]
-param([switch]$Simular, [string]$SessaoJogo)
+param([switch]$Simular, [string]$SessaoJogo, [switch]$Monitor)
 
 $ErrorActionPreference = 'Continue'
 
@@ -51,6 +58,7 @@ if (-not $ehAdmin -or $PSVersionTable.PSEdition -eq 'Core') {
     $argumentos = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
     if ($Simular) { $argumentos += '-Simular' }
     if ($SessaoJogo) { $argumentos += '-SessaoJogo', "`"$SessaoJogo`"" }
+    if ($Monitor) { $argumentos += '-Monitor' }
     $inicio = @{ FilePath = 'powershell.exe'; ArgumentList = $argumentos }
     if (-not $ehAdmin) { $inicio.Verb = 'RunAs' }
     Start-Process @inicio
@@ -62,6 +70,10 @@ $Script:BackupFile  = Join-Path $Script:DataDir 'backup-jogos.json'
 $Script:FpsFile     = Join-Path $Script:DataDir 'fps-historico.json'
 $Script:LogFile     = Join-Path $Script:DataDir ('jogos-{0:yyyyMMdd-HHmmss}.txt' -f (Get-Date))
 $Script:SessaoFile  = Join-Path $Script:DataDir 'sessao-jogo-ativa.json'
+$Script:NomeTarefa       = 'KitManutencao - Sessao de Jogo'
+$Script:ScriptInstalado  = Join-Path $Script:DataDir 'Otimizar-Jogos.ps1'
+$Script:AutoConfigFile   = Join-Path $Script:DataDir 'jogos-sessao.json'
+$Script:AutoLogFile      = Join-Path $Script:DataDir 'sessao-automatica.txt'
 $Script:CacheDisco  = @{}
 New-Item -Path $Script:DataDir -ItemType Directory -Force | Out-Null
 
@@ -125,8 +137,13 @@ function Get-PastasJogos {
         if ((Test-Path -LiteralPath $p) -and -not ($pastas -contains $p)) { $pastas.Add($p) }
     }
 
-    $steam = Get-Reg 'HKCU:\Software\Valve\Steam' 'SteamPath'
-    if ($steam) {
+    # Steam: do usuário atual, dos outros usuários logados (o modo automático roda como SYSTEM) e da instalação
+    $instalacoesSteam = @(Get-Reg 'HKCU:\Software\Valve\Steam' 'SteamPath')
+    foreach ($u in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
+        $instalacoesSteam += Get-Reg "Registry::HKEY_USERS\$($u.PSChildName)\Software\Valve\Steam" 'SteamPath'
+    }
+    $instalacoesSteam += Get-Reg 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath'
+    foreach ($steam in @($instalacoesSteam | Where-Object { $_ })) {
         $steam = $steam -replace '/', '\'
         $bibliotecas = @($steam)
         $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
@@ -1524,6 +1541,11 @@ function Invoke-SessaoJogo {
     Write-Log '[Sessão de jogo]' 'TITULO'
     $ativa = Get-SessaoAtiva
     if ($ativa) { Write-Host "Já existe uma sessão ativa para $($ativa.Jogo) em outra janela." -ForegroundColor Yellow; return }
+    if (Get-TarefaAutomatica) {
+        Write-Host 'O modo automático está ativado: a sessão começa sozinha quando o jogo abre ([9]).' -ForegroundColor Green
+        Write-Host 'Use a sessão manual só para um jogo que o modo automático não reconhece.' -ForegroundColor Gray
+        if (-not (Confirm-Acao 'Iniciar uma sessão manual mesmo assim?' $false)) { return }
+    }
     Write-Host 'Enquanto o jogo estiver aberto:' -ForegroundColor Cyan
     Write-Host '  - o jogo recebe prioridade alta de CPU e o Windows não economiza energia nele;'
     Write-Host '  - launchers, navegadores e sincronização de nuvem ficam com prioridade baixa;'
@@ -1540,6 +1562,171 @@ function Invoke-SessaoJogo {
     Start-Process -FilePath powershell.exe -ArgumentList $argumentos
     Write-Log "Sessão de jogo aberta em outra janela para $exe." 'OK'
     Write-Host 'Para mostrar o ganho ao cliente: meça com [2] sem a sessão e depois com ela ativa (mesma cena).' -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+# Modo automático: tarefa agendada (SYSTEM, escondida) que inicia a sessão
+# sozinha quando um jogo abre
+# ---------------------------------------------------------------------------
+function Get-JogosCadastrados {
+    if (-not (Test-Path $Script:AutoConfigFile)) { return @() }
+    try { return @(Get-Content $Script:AutoConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json | Where-Object { $_ }) } catch { return @() }
+}
+
+function Save-JogosCadastrados([string[]]$Lista) {
+    ConvertTo-Json -InputObject @($Lista | Sort-Object -Unique) | Set-Content -Path $Script:AutoConfigFile -Encoding UTF8
+}
+
+function Get-TarefaAutomatica {
+    Get-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue
+}
+
+# Laço do modo automático (roda escondido, sem ninguém olhando: tudo vai para o log)
+function Start-MonitorJogos {
+    $Script:LogFile = $Script:AutoLogFile
+    if ((Test-Path $Script:LogFile) -and (Get-Item $Script:LogFile).Length -gt 2MB) {
+        Move-Item -Path $Script:LogFile -Destination "$($Script:LogFile).old" -Force
+    }
+    Write-Log "[Modo automático] Iniciado (PID $PID)" 'TITULO'
+
+    # Programas que ficam nas pastas de jogos mas não são o jogo
+    $naoEJogo = 'crash|report|setup|redist|directx|dxsetup|install|unins|update|launcher|helper|easyanticheat|eac_|battleye|beservice|be_service|cefprocess|overlay|prereq|riotclient|vanguard|vgtray'
+    $descartados = @{}   # PID -> analisado e não é jogo
+    $comSessao = @{}     # PID -> já teve sessão
+    $pastas = @(); $cadastrados = @(); $proximaAtualizacao = [datetime]::MinValue
+
+    while ($true) {
+        try {
+            if ((Get-Date) -ge $proximaAtualizacao) {
+                $pastas = @(Get-PastasJogos | ForEach-Object { $_.TrimEnd('\') + '\' })
+                $cadastrados = @(Get-JogosCadastrados | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+                # Esquece processos que já fecharam
+                $vivos = @{}
+                foreach ($p in @(Get-Process)) { $vivos[$p.Id] = $true }
+                foreach ($id in @($descartados.Keys)) { if (-not $vivos.ContainsKey($id)) { $descartados.Remove($id) } }
+                foreach ($id in @($comSessao.Keys)) { if (-not $vivos.ContainsKey($id)) { $comSessao.Remove($id) } }
+                $proximaAtualizacao = (Get-Date).AddMinutes(10)
+            }
+
+            if (-not (Get-SessaoAtiva)) {
+                $jogo = $null
+                foreach ($p in @(Get-Process)) {
+                    if ($comSessao.ContainsKey($p.Id)) { continue }
+                    if ($cadastrados -contains $p.ProcessName) { $jogo = $p; break }
+                    if ($descartados.ContainsKey($p.Id)) { continue }
+                    $caminho = $null
+                    try { $caminho = $p.Path } catch { }
+                    $naPasta = $false
+                    if ($caminho) {
+                        foreach ($pasta in $pastas) {
+                            if ($caminho.StartsWith($pasta, [StringComparison]::OrdinalIgnoreCase)) { $naPasta = $true; break }
+                        }
+                    }
+                    if (-not $naPasta -or $p.ProcessName -match $naoEJogo) { $descartados[$p.Id] = $true; continue }
+                    # Na pasta de jogos: só conta como jogo quando já usa bastante RAM (descarta utilitários pequenos)
+                    if ($p.WorkingSet64 -ge 300MB) { $jogo = $p; break }
+                }
+                if ($jogo) {
+                    foreach ($p in @(Get-Process -Name $jogo.ProcessName -ErrorAction SilentlyContinue)) { $comSessao[$p.Id] = $true }
+                    Write-Log "Jogo detectado: $($jogo.ProcessName).exe (PID $($jogo.Id))"
+                    Start-SessaoJogo "$($jogo.ProcessName).exe"
+                }
+            }
+        } catch {
+            Write-Log "Erro no modo automático: $($_.Exception.Message)" 'ERRO'
+        }
+        Start-Sleep -Seconds 5
+    }
+}
+
+function Install-ModoAutomatico {
+    if ($Simular) { Write-Log '  [simulação] instalar a tarefa agendada do modo automático'; return }
+    $ativa = Get-SessaoAtiva
+    if ($ativa) { Write-Host "Feche o jogo ($($ativa.Jogo)) antes: há uma sessão em andamento." -ForegroundColor Yellow; return }
+    try {
+        # A tarefa usa uma cópia do script no PC: o kit pode estar num pendrive que vai embora
+        if ($PSCommandPath -ne $Script:ScriptInstalado) {
+            Copy-Item -LiteralPath $PSCommandPath -Destination $Script:ScriptInstalado -Force -ErrorAction Stop
+        }
+        if (Get-TarefaAutomatica) { Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue }
+        $acao = New-ScheduledTaskAction -Execute 'powershell.exe' `
+            -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Monitor' -f $Script:ScriptInstalado)
+        $gatilho = New-ScheduledTaskTrigger -AtStartup
+        $conta = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $config = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskName $Script:NomeTarefa -Action $acao -Trigger $gatilho -Principal $conta -Settings $config `
+            -Description 'Kit de Manutenção: ativa o Modo Sessão de Jogo sozinho quando um jogo abre.' -Force -ErrorAction Stop | Out-Null
+        Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado }
+        Save-Backup
+        Start-ScheduledTask -TaskName $Script:NomeTarefa
+        Write-Log '  + Modo automático ativado: a sessão de jogo começa sozinha quando um jogo abre, também depois de reiniciar.' 'OK'
+    } catch {
+        Write-Log "  ! Não foi possível ativar o modo automático: $($_.Exception.Message)" 'ERRO'
+    }
+}
+
+function Remove-ModoAutomatico {
+    if ($Simular) { Write-Log '  [simulação] remover a tarefa agendada do modo automático'; return }
+    if (Get-TarefaAutomatica) {
+        Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $Script:NomeTarefa -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if ($PSCommandPath -ne $Script:ScriptInstalado) { Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+    Restore-SessaoPendente   # se a tarefa foi parada no meio de uma sessão, religa os serviços
+    Write-Log '  + Modo automático desativado' 'OK'
+}
+
+function Show-MenuAutomatico {
+    do {
+        $tarefa = Get-TarefaAutomatica
+        $cadastrados = @(Get-JogosCadastrados)
+        Write-Host ''
+        Write-Host '  MODO AUTOMÁTICO DA SESSÃO DE JOGO' -ForegroundColor Cyan
+        if ($tarefa) {
+            $estadoTarefa = if ($tarefa.State -eq 'Running') { 'ATIVADO (rodando)' } else { "ATIVADO ($($tarefa.State))" }
+            Write-Host "  Situação: $estadoTarefa" -ForegroundColor Green
+        } else {
+            Write-Host '  Situação: DESATIVADO' -ForegroundColor Yellow
+        }
+        Write-Host '  Detecta sozinho jogos da Steam, Epic, Xbox, EA, Ubisoft, Riot, GOG e das pastas Games/Jogos.' -ForegroundColor Gray
+        if ($cadastrados.Count) { Write-Host "  Cadastrados à mão: $($cadastrados -join ', ')" -ForegroundColor Gray }
+        $ativa = Get-SessaoAtiva
+        if ($ativa) { Write-Host "  Sessão em andamento agora: $($ativa.Jogo)" -ForegroundColor Green }
+        Write-Host ''
+        Write-Host '  [1] Ativar / atualizar'
+        Write-Host '  [2] Cadastrar um jogo instalado em outra pasta'
+        Write-Host '  [3] Remover um jogo cadastrado'
+        Write-Host '  [4] Ver relatório das últimas sessões'
+        Write-Host '  [5] Desativar'
+        Write-Host '  [0] Voltar'
+        $o = (Read-Host 'Opção').Trim()
+        switch ($o) {
+            '1' { Install-ModoAutomatico }
+            '2' {
+                $exe = Select-ProcessoJogo
+                if ($exe) { Save-JogosCadastrados (@($cadastrados) + (Split-Path $exe -Leaf)); Write-Log "  + $exe cadastrado" 'OK' }
+            }
+            '3' {
+                if (-not $cadastrados.Count) { Write-Host 'Nenhum jogo cadastrado à mão.'; break }
+                for ($i = 0; $i -lt $cadastrados.Count; $i++) { Write-Host ('  [{0}] {1}' -f ($i + 1), $cadastrados[$i]) }
+                $n = (Read-Host 'Número').Trim()
+                if ($n -match '^\d+$' -and [int]$n -ge 1 -and [int]$n -le $cadastrados.Count) {
+                    $removido = $cadastrados[[int]$n - 1]
+                    Save-JogosCadastrados @($cadastrados | Where-Object { $_ -ne $removido })
+                    Write-Log "  + $removido removido" 'OK'
+                }
+            }
+            '4' {
+                if (Test-Path $Script:AutoLogFile) { Get-Content $Script:AutoLogFile -Tail 60 -Encoding UTF8 | ForEach-Object { Write-Host "  $_" } }
+                else { Write-Host 'Nenhuma sessão automática ainda.' }
+            }
+            '5' { if (Confirm-Acao 'Desativar o modo automático?' $true) { Remove-ModoAutomatico } }
+            '0' { }
+            default { Write-Host 'Opção inválida.' -ForegroundColor Red }
+        }
+    } while ($o -ne '0')
 }
 
 # ---------------------------------------------------------------------------
@@ -1747,6 +1934,7 @@ function Invoke-Restaurar {
                         Set-CimInstance -Property @{ AutomaticManagedPagefile = [bool]$e.Value } -ErrorAction Stop
                 }
                 'DefenderExclusion' { Remove-MpPreference -ExclusionPath $e.Value -ErrorAction Stop }
+                'ScheduledTask' { Remove-ModoAutomatico }
             }
         } catch {
             Write-Log "  ! $($e.Path)\$($e.Name): $($_.Exception.Message)" 'AVISO'
@@ -1761,6 +1949,11 @@ function Invoke-Restaurar {
 # Menu
 # ---------------------------------------------------------------------------
 Restore-SessaoPendente
+
+if ($Monitor) {
+    Start-MonitorJogos
+    exit
+}
 
 if ($SessaoJogo) {
     Start-SessaoJogo $SessaoJogo
@@ -1785,7 +1978,7 @@ do {
     $sessao = Get-SessaoAtiva
     if ($sessao) { Write-Host " SESSÃO DE JOGO ATIVA: $($sessao.Jogo)" -ForegroundColor Green }
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
-    Write-Host '  Passo a passo: 1 -> 2 (antes) -> 3 -> reiniciar -> 4 + 2 (depois)' -ForegroundColor Gray
+    Write-Host '  Passo a passo: 1 -> 2 (antes) -> 3 -> 9 -> reiniciar -> 2 (depois)' -ForegroundColor Gray
     Write-Host ''
     Write-Host '  [1] Verificação do PC gamer (o que está limitando o FPS)' -ForegroundColor Green
     Write-Host '  [2] Medir FPS de um jogo (contador ao vivo na tela)'
@@ -1795,6 +1988,8 @@ do {
     Write-Host '  [6] Forçar um jogo a usar a placa de vídeo dedicada'
     Write-Host '  [7] Ver histórico de FPS (antes x depois)'
     Write-Host '  [8] Avançado (VBS, modo MSI, timer, Defender...)'
+    $textoAuto = if (Get-TarefaAutomatica) { 'ativado' } else { 'desativado' }
+    Write-Host "  [9] Modo automático da sessão de jogo ($textoAuto)"
     Write-Host '  [R] Restaurar configurações originais' -ForegroundColor Yellow
     Write-Host '  [0] Sair'
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
@@ -1808,6 +2003,7 @@ do {
         '6' { Set-GpuDedicada }
         '7' { Show-Historico }
         '8' { Show-MenuAvancado }
+        '9' { Show-MenuAutomatico }
         'R' { if (Confirm-Acao 'Restaurar as configurações alteradas por este script?' $false) { Invoke-Restaurar } }
         '0' { break }
         default { Write-Host 'Opção inválida.' -ForegroundColor Red }

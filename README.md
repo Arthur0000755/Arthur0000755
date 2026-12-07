@@ -53,8 +53,9 @@ Passo a passo no `Otimizar-Jogos.ps1`:
 2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
    - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
 3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, prioridade de CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e o **perfil de memória pela RAM** (veja abaixo).
-4. Reiniciar.
-5. **[4] Modo Sessão de Jogo** + **[2] Medir FPS (depois)**: o script mostra a diferença em % em relação ao "antes".
+4. **[9] Modo automático**: ativa a sessão de jogo sozinha sempre que um jogo abrir (veja abaixo).
+5. Reiniciar.
+6. **[2] Medir FPS (depois)**, com o jogo rodando na sessão: o script mostra a diferença em % em relação ao "antes".
 
 Para comparar de forma justa, use a mesma cena, resolução e configuração gráfica, e deixe V-Sync e limitador de FPS desligados.
 
@@ -69,6 +70,17 @@ Ele abre numa janela separada, então o menu continua livre para medir o FPS ao 
 - mede a temperatura e mostra no fim se a **CPU ou a GPU perdeu velocidade por esquentar**. A GPU só é medida em placas NVIDIA.
 
 Quando o jogo fecha, tudo volta ao normal sozinho, e nada fica alterado. Se a janela for fechada no X, os serviços pausados voltam na próxima vez que o script abrir. Para iniciar direto: `.\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe`.
+
+### Modo automático [9]
+
+Instala uma tarefa agendada, **"KitManutencao - Sessao de Jogo"**, que roda escondida como SYSTEM desde a hora que o Windows liga. Ela fica esperando um jogo abrir e ativa o Modo Sessão de Jogo sozinha. **Não precisa deixar nenhuma janela aberta**, e o cliente só joga.
+
+- **Jogos reconhecidos sozinhos:** os instalados pela Steam, Epic, Xbox, EA, Ubisoft, Riot e GOG, e os das pastas `Games`/`Jogos` de qualquer disco. Um programa só conta como jogo quando passa de 300 MB de RAM. Launchers, instaladores, anti-cheat e programas de erro são ignorados.
+- **Jogo em outra pasta:** cadastre pela opção [9] > [2].
+- **Cópia no PC:** o script é copiado para `C:\ProgramData\OtimizadorWindows`, então o pendrive pode ir embora.
+- **Relatório:** a duração, as limpezas de RAM e a temperatura de cada sessão ficam em `C:\ProgramData\OtimizadorWindows\sessao-automatica.txt`. Também dá para ver pela opção [9] > [4].
+- **Quanto pesa:** confere os processos a cada 5 segundos e quase não usa CPU.
+- **Como remover:** pela opção [9] > [5] ou pelo **[R] Restaurar**.
 
 ### Perfil de memória pela RAM
 
