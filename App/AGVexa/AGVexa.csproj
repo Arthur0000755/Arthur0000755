@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Programa da AG Vexa.
+    .NET Framework 4.8 vem instalado em todo Windows 10/11: o AGVexa.exe roda no PC do
+    cliente sem instalar nada.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>AGVexa</AssemblyName>
+    <RootNamespace>AGVexa</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>AG Vexa</Product>
+    <Company>AG Vexa</Company>
+    <AssemblyTitle>AG Vexa - Assistência Técnica</AssemblyTitle>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Management" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Permite compilar com o .NET SDK mesmo sem o "targeting pack" do .NET Framework instalado -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

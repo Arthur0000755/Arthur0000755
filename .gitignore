@@ -1,3 +1,11 @@
 __pycache__/
 *.pyc
 leads_locais.csv
+
+# Programa AG Vexa: arquivos de compilacao
+App/**/bin/
+App/**/obj/
+App/saida/
+AGVexa.exe
+# Dados de clientes NUNCA vao para o GitHub
+Atendimentos/

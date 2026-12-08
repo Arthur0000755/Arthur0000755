@@ -1,0 +1,230 @@
+﻿<Window x:Class="AGVexa.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AG Vexa - Assistência Técnica"
+        Height="760" Width="1120" MinHeight="600" MinWidth="900"
+        WindowStartupLocation="CenterScreen"
+        Background="#F4F3FA" FontFamily="Segoe UI" FontSize="14">
+
+    <Window.Resources>
+        <Style x:Key="BotaoPrimario" TargetType="Button">
+            <Setter Property="Background" Value="#6D28D9" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="BotaoSecundario" TargetType="Button">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="Foreground" Value="#1E1B3A" />
+            <Setter Property="BorderBrush" Value="#CFCBE6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style x:Key="Cartao" TargetType="Border">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#E3E1EF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="18" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <Style x:Key="TituloCartao" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#1E1B3A" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style x:Key="Rotulo" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#5B5880" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="0,0,0,3" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="6,5" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+            <Setter Property="BorderBrush" Value="#CFCBE6" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Cabeçalho -->
+        <Border Grid.Row="0" Background="#1E1B3A" Padding="22,14">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock Text="AG" Foreground="#A78BFA" FontSize="28" FontWeight="Bold" />
+                    <TextBlock Text=" Vexa" Foreground="White" FontSize="28" FontWeight="Bold" />
+                    <TextBlock Text="Assistência Técnica" Foreground="#C4B5FD" FontSize="14"
+                               VerticalAlignment="Center" Margin="16,6,0,0" />
+                </StackPanel>
+                <TextBlock x:Name="txtClienteAtual" DockPanel.Dock="Right" Foreground="White"
+                           FontSize="14" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <TabControl Grid.Row="1" x:Name="abas" Margin="16,14,16,8" Padding="14" Background="#F4F3FA" BorderBrush="#E3E1EF">
+
+            <!-- ATENDIMENTO -->
+            <TabItem Header="  Atendimento  ">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{StaticResource Cartao}" VerticalAlignment="Top">
+                            <StackPanel>
+                                <TextBlock Text="Cliente" Style="{StaticResource TituloCartao}" />
+                                <TextBlock Text="Nome" Style="{StaticResource Rotulo}" />
+                                <TextBox x:Name="txtCliente" TextChanged="Cliente_TextChanged" />
+                                <TextBlock Text="Telefone / WhatsApp" Style="{StaticResource Rotulo}" />
+                                <TextBox x:Name="txtTelefone" />
+                                <TextBlock Text="Equipamento (ex.: Notebook Dell Inspiron, PC gamer)" Style="{StaticResource Rotulo}" />
+                                <TextBox x:Name="txtEquipamento" />
+                                <TextBlock Text="Problema relatado pelo cliente" Style="{StaticResource Rotulo}" />
+                                <TextBox x:Name="txtProblema" Height="100" TextWrapping="Wrap" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <Button Content="Salvar" Style="{StaticResource BotaoPrimario}" Click="Salvar_Click" />
+                                    <Button Content="Novo atendimento" Style="{StaticResource BotaoSecundario}" Click="Novo_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{StaticResource Cartao}" VerticalAlignment="Top">
+                            <StackPanel>
+                                <TextBlock Text="Este computador" Style="{StaticResource TituloCartao}" />
+                                <TextBlock x:Name="txtInfoPc" TextWrapping="Wrap" LineHeight="22" Foreground="#2E2A50" />
+                                <Button Content="Ler as informações de novo" Style="{StaticResource BotaoSecundario}"
+                                        HorizontalAlignment="Left" Margin="0,14,0,0" Click="AtualizarPc_Click" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- FERRAMENTAS -->
+            <TabItem Header="  Ferramentas  ">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="220" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="listaFerramentas">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Cartao}" Width="320" Margin="0,0,14,14">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Titulo}" FontSize="15" FontWeight="SemiBold" Foreground="#1E1B3A" />
+                                            <TextBlock Text="{Binding Descricao}" TextWrapping="Wrap" Foreground="#5B5880"
+                                                       FontSize="13" Height="56" Margin="0,6,0,12" />
+                                            <Button Content="Executar" Style="{StaticResource BotaoPrimario}"
+                                                    HorizontalAlignment="Left" Tag="{Binding}" Click="Executar_Click" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Border Grid.Row="1" Style="{StaticResource Cartao}" Margin="0" Padding="14">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Serviços deste atendimento" Style="{StaticResource TituloCartao}" Margin="0,0,0,8" />
+                            <ListView x:Name="listaAcoes" BorderThickness="0">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Header="Serviço" DisplayMemberBinding="{Binding Ferramenta}" Width="330" />
+                                        <GridViewColumn Header="Início" DisplayMemberBinding="{Binding Inicio}" Width="150" />
+                                        <GridViewColumn Header="Fim" DisplayMemberBinding="{Binding Fim}" Width="150" />
+                                        <GridViewColumn Header="Situação" DisplayMemberBinding="{Binding Situacao}" Width="280" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- RELATÓRIO -->
+            <TabItem Header="  Relatório do cliente  ">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource Cartao}">
+                            <StackPanel>
+                                <TextBlock Text="Recomendações para o cliente" Style="{StaticResource TituloCartao}" />
+                                <WrapPanel x:Name="painelRecomendacoes" />
+                                <TextBlock Text="Outras recomendações (separe com ;)" Style="{StaticResource Rotulo}" Margin="0,12,0,3" />
+                                <TextBox x:Name="txtOutraRecomendacao" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Cartao}">
+                            <StackPanel>
+                                <TextBlock Text="Observações do técnico" Style="{StaticResource TituloCartao}" />
+                                <TextBox x:Name="txtObservacoes" Height="110" TextWrapping="Wrap" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" />
+                            </StackPanel>
+                        </Border>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Gerar e abrir relatório" Style="{StaticResource BotaoPrimario}" Click="GerarRelatorio_Click" />
+                            <Button Content="Abrir pasta do atendimento" Style="{StaticResource BotaoSecundario}" Click="AbrirPasta_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="txtRelatorioInfo" Margin="0,12,0,0" Foreground="#5B5880" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- HISTÓRICO -->
+            <TabItem Header="  Histórico  ">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,12">
+                        <TextBlock Text="Buscar:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#5B5880" />
+                        <TextBox x:Name="txtBusca" Width="260" Margin="0,0,12,0" TextChanged="Busca_TextChanged" />
+                        <Button Content="Abrir atendimento" Style="{StaticResource BotaoPrimario}" Click="AbrirAtendimento_Click" />
+                        <Button Content="Ver relatório" Style="{StaticResource BotaoSecundario}" Click="VerRelatorio_Click" />
+                        <Button Content="Abrir pasta" Style="{StaticResource BotaoSecundario}" Click="AbrirPastaHistorico_Click" />
+                        <Button Content="Atualizar" Style="{StaticResource BotaoSecundario}" Click="AtualizarHistorico_Click" />
+                    </StackPanel>
+                    <ListView Grid.Row="1" x:Name="listaHistorico" MouseDoubleClick="Historico_DoubleClick">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Data" DisplayMemberBinding="{Binding DataTexto}" Width="140" />
+                                <GridViewColumn Header="Cliente" DisplayMemberBinding="{Binding ClienteTexto}" Width="240" />
+                                <GridViewColumn Header="Telefone" DisplayMemberBinding="{Binding Telefone}" Width="150" />
+                                <GridViewColumn Header="Equipamento" DisplayMemberBinding="{Binding Equipamento}" Width="260" />
+                                <GridViewColumn Header="Serviços" DisplayMemberBinding="{Binding QtdServicos}" Width="80" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Barra de status -->
+        <Border Grid.Row="2" Background="#E9E7F4" Padding="16,6">
+            <TextBlock x:Name="txtStatus" Foreground="#5B5880" FontSize="12" TextTrimming="CharacterEllipsis" />
+        </Border>
+    </Grid>
+</Window>

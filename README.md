@@ -5,7 +5,7 @@ Scripts em PowerShell para técnicos otimizarem, diagnosticarem e repararem PCs 
 ## Como usar
 
 1. Copie a pasta inteira para um pendrive.
-2. No PC do cliente, dê dois cliques em **`Iniciar.bat`**.
+2. No PC do cliente, abra o **`AGVexa.exe`** (veja [Programa AG Vexa](#programa-ag-vexa)) ou dê dois cliques em **`Iniciar.bat`**.
 3. Escolha o script no menu. Cada um pede permissão de administrador sozinho.
 
 Também dá para rodar um script direto:
@@ -13,6 +13,27 @@ Também dá para rodar um script direto:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Otimizar-Windows.ps1
 ```
+
+## Programa AG Vexa
+
+O `AGVexa.exe` é a janela que reúne os scripts do kit e organiza o atendimento:
+
+- **Atendimento:** nome, telefone, equipamento e problema relatado. A configuração do PC (processador, RAM, placa de vídeo, discos) é lida sozinha.
+- **Ferramentas:** um botão para cada script (diagnóstico, otimização, reparo, limpeza, jogos, pós-formatação). Cada um abre na sua janela do PowerShell, e o programa registra o serviço, o início e o fim.
+- **Relatório do cliente:** marque as recomendações, escreva as observações e gere o relatório com a marca da AG Vexa. Ele inclui a configuração do PC, os serviços feitos, o FPS antes e depois e o link do diagnóstico. No navegador, **Ctrl+P > Salvar como PDF** gera o arquivo para mandar no WhatsApp.
+- **Histórico:** todos os atendimentos, com busca por nome, telefone ou equipamento.
+
+Os atendimentos ficam na pasta `Atendimentos`, ao lado do `AGVexa.exe` (no pendrive). Se não der para gravar lá, ficam em `Documentos\AG Vexa`. Essa pasta está no `.gitignore`: dados de clientes nunca vão para o GitHub.
+
+O programa usa o .NET Framework 4.8, que já vem no Windows 10 e 11, então não precisa instalar nada no PC do cliente. Ele abre como administrador, e os scripts não pedem permissão de novo.
+
+### Como compilar
+
+1. Instale o [.NET SDK](https://dotnet.microsoft.com/download) **ou** o Visual Studio Community com a carga "Desenvolvimento para desktop com .NET".
+2. Dê dois cliques em `App\compilar.bat`. O `AGVexa.exe` é criado na pasta do kit, junto dos scripts.
+   - No Visual Studio: abra `App\AGVexa\AGVexa.csproj` e aperte F5.
+
+Para mudar o telefone, o Instagram ou o nome no relatório, edite `App\AGVexa\Marca.cs` e compile de novo.
 
 ## Scripts
 
