@@ -18,6 +18,7 @@ BeforeAll {
         New-Item -Path $script:DataDir -ItemType Directory -Force | Out-Null
         $script:BackupFile = Join-Path $script:DataDir $NomeArquivo
         $script:LogFile = Join-Path $script:DataDir 'log.txt'
+        $script:ExperimentaisFile = Join-Path $script:DataDir 'ajustes-experimentais.json'
         $script:Backup = New-Object System.Collections.ArrayList
         $script:BackupChaves = @{}
         $script:Simular = $false
@@ -33,7 +34,7 @@ Describe 'Otimizar-Windows: backup e restauração do registro' -Tag 'Windows' {
     BeforeAll {
         . ([scriptblock]::Create((Get-TextoFuncoes 'Otimizar-Windows.ps1' @(
             'Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
-            'Backup-ValorRegistro', 'Set-Reg', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
+            'Backup-ValorRegistro', 'Set-Reg', 'Test-ChaveVazia', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
     }
     BeforeEach {
         Initialize-EstadoBackup 'backup.json'
@@ -199,7 +200,7 @@ Describe 'Otimizar-Windows: restauração de chaves criadas' -Tag 'Windows', 'Co
     BeforeAll {
         . ([scriptblock]::Create((Get-TextoFuncoes 'Otimizar-Windows.ps1' @(
             'Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
-            'Backup-ValorRegistro', 'Set-Reg', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
+            'Backup-ValorRegistro', 'Set-Reg', 'Test-ChaveVazia', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
     }
     It 'apaga na restauração a chave que o script criou' {
         Initialize-EstadoBackup 'backup.json'
