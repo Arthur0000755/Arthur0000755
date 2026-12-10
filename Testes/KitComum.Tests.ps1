@@ -230,6 +230,140 @@ Describe 'KitComum: restauração de cada tipo de valor' -Tag 'Windows' -ForEach
     }
 }
 
+Describe 'KitComum: catálogo de ajustes' -Tag 'Windows' {
+    BeforeAll {
+        # Grava um catálogo de teste apontando para a chave de teste e prepara o módulo
+        function New-CatalogoTeste([string]$Chave, $Ajustes) {
+            $arquivo = Join-Path $script:DataDir 'catalogo.json'
+            [System.IO.File]::WriteAllText($arquivo, (ConvertTo-Json -InputObject @($Ajustes) -Depth 6), (New-Object System.Text.UTF8Encoding($true)))
+            Initialize-KitComum -DataDir $script:DataDir -BackupFile $script:BackupFile -LogFile $script:LogFile -NaoInterativo -Catalogo $arquivo
+        }
+        function New-AjusteTeste([string]$Id, [string]$Nivel, $Itens, [int]$Build = 0) {
+            [pscustomobject]@{ Id = $Id; Scripts = @('Teste'); Categoria = 'Teste'; Titulo = "Ajuste $Id"; Nivel = $Nivel
+                BuildMinimo = $Build; Justificativa = 'motivo de teste'; ComoMedir = 'medição de teste'; Itens = @($Itens) }
+        }
+    }
+    BeforeEach {
+        Initialize-Teste
+        $chave = New-ChaveTeste
+        $catalogo = @(
+            New-AjusteTeste 'TST-FIXO' 'Comprovado' @(
+                [pscustomobject]@{ Path = $chave; Name = 'A'; Value = 1; Type = 'DWord' }
+                [pscustomobject]@{ Path = $chave; Name = 'B'; Value = 'x'; Type = 'String' })
+            New-AjusteTeste 'TST-VARIAVEL' 'Dependente' @(
+                [pscustomobject]@{ Path = "$chave\*\Sub"; Name = 'V'; Valores = @(3, 6); Type = 'DWord' })
+            New-AjusteTeste 'TST-NOVO' 'Comprovado' @([pscustomobject]@{ Path = $chave; Name = 'N'; Value = 1; Type = 'DWord' }) 99999
+            New-AjusteTeste 'TST-EXPERIMENTAL' 'Experimental' @([pscustomobject]@{ Path = $chave; Name = 'E'; Value = 1; Type = 'DWord' })
+        )
+        New-CatalogoTeste $chave $catalogo
+    }
+
+    It 'Test-CatalogoAjustes aponta os erros de um catálogo' {
+        $ruins = @(
+            New-AjusteTeste 'TST-A' 'Talvez' @([pscustomobject]@{ Path = 'HKU:\X'; Name = 'A'; Value = 1; Type = 'DWord' })
+            New-AjusteTeste 'TST-A' 'Comprovado' @([pscustomobject]@{ Path = 'HKCU:\X'; Name = 'A'; Value = 'abc'; Type = 'DWord' })
+            New-AjusteTeste 'TST-B' 'Comprovado' @([pscustomobject]@{ Path = 'HKCU:\X'; Name = 'A'; Value = 1; Valores = @(1); Type = 'DWord' })
+        )
+        $ruins[2].Justificativa = ''
+        $problemas = @(Test-CatalogoAjustes $ruins) -join "`n"
+        $problemas | Should -Match "nível 'Talvez'"
+        $problemas | Should -Match 'fora de HKLM/HKCU'
+        $problemas | Should -Match 'ID repetido: TST-A'
+        $problemas | Should -Match "valor 'abc' não cabe em DWord"
+        $problemas | Should -Match 'use só um entre Value, Valores e ValorDinamico'
+        $problemas | Should -Match 'TST-B: falta Justificativa'
+        @(Test-CatalogoAjustes $catalogo).Count | Should -Be 0
+    }
+
+    It 'Set-Reg -Ajuste grava o valor do catálogo e guarda o ID no backup' {
+        Set-Reg $chave 'A' 1 -Ajuste 'TST-FIXO' -PassThru | Should -BeTrue
+        Get-Valor $chave 'A' | Should -Be 1
+        (Get-EntradaBackup 'Registry' $chave 'A').Ajuste | Should -Be 'TST-FIXO'
+        (@(Read-ListaJson $script:BackupFile) | Where-Object Name -eq 'A').Ajuste | Should -Be 'TST-FIXO'
+    }
+
+    It 'Set-Reg -Ajuste recusa valor, nome ou tipo diferentes do catálogo e ID inexistente' {
+        Set-Reg $chave 'A' 2 -Ajuste 'TST-FIXO' -PassThru | Should -BeFalse
+        Set-Reg $chave 'Outro' 1 -Ajuste 'TST-FIXO' -PassThru | Should -BeFalse
+        Set-Reg $chave 'B' 'x' 'ExpandString' -Ajuste 'TST-FIXO' -PassThru | Should -BeFalse
+        Set-Reg $chave 'A' 1 -Ajuste 'TST-NAO-EXISTE' -PassThru | Should -BeFalse
+        (Get-Item $chave).GetValueNames().Count | Should -Be 0
+        @(Get-EntradasBackup).Count | Should -Be 0
+        Get-Content $script:LogFile -Raw | Should -Match 'não corresponde ao ajuste TST-FIXO'
+    }
+
+    It 'item variável: aceita caminho com * e só os valores da lista; marca a chave criada' {
+        $sub = "$chave\jogo.exe\Sub"
+        Set-Reg $sub 'V' 6 -Ajuste 'TST-VARIAVEL' -PassThru | Should -BeTrue
+        Set-Reg $sub 'V' 5 -Ajuste 'TST-VARIAVEL' -PassThru | Should -BeFalse
+        Get-Valor $sub 'V' | Should -Be 6
+        (Get-EntradaBackup 'RegKeyCriada' "$chave\jogo.exe" '').Ajuste | Should -Be 'TST-VARIAVEL'
+    }
+
+    It 'aplica o build mínimo do catálogo' {
+        Set-Reg $chave 'N' 1 -Ajuste 'TST-NOVO' -PassThru | Should -BeFalse
+        (Get-Item $chave).GetValueNames() | Should -Not -Contain 'N'
+    }
+
+    It 'a prévia mostra cada item com o valor atual, o novo e a situação' {
+        New-ItemProperty -Path $chave -Name 'A' -Value 1 -PropertyType DWord | Out-Null
+        New-ItemProperty -Path $chave -Name 'B' -Value 5 -PropertyType DWord | Out-Null
+        $previa = @(Get-PreviaAjustes 'TST-FIXO', 'TST-NOVO')
+        ($previa | Where-Object Name -eq 'A').Situacao | Should -Be 'Já aplicado'
+        ($previa | Where-Object Name -eq 'B').Situacao | Should -Be 'Pulado (tipo atual DWord)'
+        ($previa | Where-Object Name -eq 'N').Situacao | Should -Match 'Pulado \(exige build 99999\)'
+        Remove-ItemProperty -Path $chave -Name 'B'
+        ($(Get-PreviaAjustes 'TST-FIXO') | Where-Object Name -eq 'B').Situacao | Should -Be 'Alterar'
+        Show-PreviaAjustes 'TST-FIXO' 6>$null | Should -Be 1
+        $log = Get-Content $script:LogFile -Raw
+        $log | Should -Match '\[Comprovado\] Ajuste TST-FIXO \(TST-FIXO\)'
+        $log | Should -Match 'Por quê: motivo de teste'
+        $log | Should -Match ([regex]::Escape("$chave\B: (não existe) -> x  [Alterar]"))
+    }
+
+    It 'Invoke-AjustesCatalogo mostra a prévia, pergunta e grava só o que precisa' {
+        New-ItemProperty -Path $chave -Name 'A' -Value 1 -PropertyType DWord | Out-Null
+        Invoke-AjustesCatalogo -Ids 'TST-FIXO' 6>$null | Should -Be 1
+        Get-Valor $chave 'B' | Should -Be 'x'
+        @(Get-EntradasBackup).Count | Should -Be 1   # A já estava certo: nem backup
+        Invoke-AjustesCatalogo -Ids 'TST-FIXO' 6>$null | Should -Be 0
+        Get-Content $script:LogFile -Raw | Should -Match 'Nada a alterar'
+    }
+
+    It 'Invoke-AjustesCatalogo respeita o Não do técnico' {
+        Mock Confirm-Acao -ModuleName KitComum { $false }
+        Invoke-AjustesCatalogo -Ids 'TST-FIXO' 6>$null | Should -Be 0
+        (Get-Item $chave).GetValueNames().Count | Should -Be 0
+        Should -Invoke Confirm-Acao -ModuleName KitComum -Times 1 -Exactly
+    }
+
+    It 'ajuste experimental: recusado sem -PermitirExperimental e com resposta padrão Não' {
+        Invoke-AjustesCatalogo -Ids 'TST-EXPERIMENTAL' 6>$null | Should -Be 0
+        Get-Content $script:LogFile -Raw | Should -Match 'experimental exige confirmação própria'
+        Mock Confirm-Acao -ModuleName KitComum { $Padrao }
+        Invoke-AjustesCatalogo -Ids 'TST-EXPERIMENTAL' -PermitirExperimental 6>$null | Should -Be 0
+        Should -Invoke Confirm-Acao -ModuleName KitComum -Times 1 -Exactly -ParameterFilter { $Padrao -eq $false }
+        (Get-Item $chave).GetValueNames() | Should -Not -Contain 'E'
+    }
+
+    It 'ID fora do catálogo: nada é aplicado' {
+        Invoke-AjustesCatalogo -Ids 'TST-FIXO', 'TST-NAO-EXISTE' 6>$null | Should -Be 0
+        (Get-Item $chave).GetValueNames().Count | Should -Be 0
+    }
+
+    It 'catálogo inválido ou ausente: nada é aplicado' {
+        Set-Content -Path (Join-Path $script:DataDir 'catalogo.json') -Value '[{"Id":"x"}]' -Encoding UTF8
+        Initialize-KitComum -DataDir $script:DataDir -BackupFile $script:BackupFile -LogFile $script:LogFile -NaoInterativo `
+            -Catalogo (Join-Path $script:DataDir 'catalogo.json')
+        Set-Reg $chave 'A' 1 -Ajuste 'TST-FIXO' -PassThru | Should -BeFalse
+        Get-Content $script:LogFile -Raw | Should -Match 'Catálogo de ajustes inválido'
+        Initialize-KitComum -DataDir $script:DataDir -BackupFile $script:BackupFile -LogFile $script:LogFile -NaoInterativo `
+            -Catalogo (Join-Path $script:DataDir 'nao-existe.json')
+        Invoke-AjustesCatalogo -Ids 'TST-FIXO' 6>$null | Should -Be 0
+        (Get-Item $chave).GetValueNames().Count | Should -Be 0
+    }
+}
+
 Describe 'KitComum: log, confirmação e JSON' {
     BeforeEach { Initialize-Teste }
 

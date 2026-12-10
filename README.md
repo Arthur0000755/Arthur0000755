@@ -48,6 +48,7 @@ Sem o .NET SDK no PC: a cada envio ao GitHub, o CI compila o programa. Abra a ab
 | `Otimizar-Jogos.ps1` | Verifica o que limita o FPS, aplica ajustes para jogos (inclusive pela RAM), Modo Sessão de Jogo e **mede o FPS antes e depois** | Sim, e é reversível |
 | `Limpeza-Profunda.ps1` | Remove temporários, logs antigos, cache do Windows Update e Lixeira, com log detalhado | Sim (apaga arquivos) |
 | `KitComum.psm1` | Módulo usado pelos dois otimizadores: log, backup e alterações no registro com verificação. **Não rode direto, mas mantenha na mesma pasta**, senão os otimizadores não abrem | — |
+| `Catalogo-Ajustes.json` | Lista de todos os ajustes de registro dos otimizadores, com nível, justificativa e como medir. **Mantenha na mesma pasta**: sem ele nenhum ajuste é aplicado | — |
 
 ### Fluxo sugerido para um cliente
 
@@ -190,6 +191,25 @@ O script não entra em atalhos de pasta (junções e links simbólicos), para nu
 .\Limpeza-Profunda.ps1 -DiasLogs 7 -HorasTemp 0 -LogDetalhado # mais agressivo, loga cada arquivo
 ```
 
+## Catálogo de ajustes
+
+Todo ajuste de registro que os otimizadores fazem está no `Catalogo-Ajustes.json`, com:
+
+- **ID** (ex.: `WIN-PRIV-TELEMETRIA`), categoria e título;
+- **nível**: *Comprovado* (efeito documentado), *Dependente* (depende do hardware, do driver ou do disco) ou *Experimental* (sem ganho comprovado, só para teste);
+- **build mínimo** do Windows, quando o ajuste só existe em versões mais novas;
+- **justificativa** e **como medir** o resultado;
+- os valores de registro exatos.
+
+Como funciona:
+
+- **Prévia antes de aplicar:** antes de cada grupo, o script mostra cada valor *atual → novo* e se ele vai ser alterado, já está aplicado ou será pulado (build ou tipo diferente). A prévia também vai para o log. Depois pergunta se aplica.
+- **Só o que está no catálogo:** se um valor gravado pelo script não bater com o catálogo (caminho, nome, tipo ou valor), nada é gravado. Se o catálogo estiver faltando ou com erro, nenhum ajuste é aplicado.
+- **Experimental** só pelo [8] Avançado do Otimizar-Jogos, com pergunta de resposta padrão **Não**. Nunca entra no modo `-Recomendado`.
+- O ID de cada ajuste fica registrado no backup, para a restauração por item da próxima etapa.
+
+A lista completa, com os valores, está em [`Docs/Catalogo-Ajustes.md`](Docs/Catalogo-Ajustes.md).
+
 ## Segurança e como desfazer
 
 - O `Otimizar-Windows.ps1` cria um **Ponto de Restauração** e guarda o valor original de tudo o que muda em `C:\ProgramData\OtimizadorWindows\backup.json`.
@@ -230,7 +250,8 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `CodigoCSharp.Tests.ps1` | O código C# embutido no `Otimizar-Jogos.ps1` compila no compilador do PowerShell 5.1 (C# 5) |
 | `Backup.Tests.ps1` | Backup e restauração do registro com o módulo comum e o `[R] Restaurar` real de cada script, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup |
+| `KitComum.Tests.ps1` (catálogo) | Validação do catálogo; `Set-Reg -Ajuste` só grava o que está no catálogo (caminho, nome, tipo e valor) e registra o ID no backup; build mínimo do catálogo; prévia com valor atual, novo e situação; o Não do técnico é respeitado; experimental recusado sem confirmação própria; catálogo inválido ou ausente bloqueia tudo |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados) |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):

@@ -241,6 +241,105 @@ Describe 'Conformidade: backup antes de alterar (E2)' -Tag 'Conformidade' {
     }
 }
 
+Describe 'Conformidade: catálogo de ajustes (E3)' -Tag 'Conformidade' {
+    BeforeAll {
+        Import-Module (Join-Path (Get-RaizKit) 'KitComum.psm1') -Force -DisableNameChecking
+        $script:ArquivoCatalogo = Join-Path (Get-RaizKit) 'Catalogo-Ajustes.json'
+        $script:Catalogo = @(Read-ListaJson $script:ArquivoCatalogo)
+        $script:Otimizadores = @('Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1')
+        # Chamadas Set-Reg dos otimizadores, com o ID do -Ajuste
+        $script:Gravacoes = @(foreach ($s in $script:Otimizadores) {
+            foreach ($c in (Get-ChamadasComando $s 'Set-Reg')) {
+                [pscustomobject]@{ Script = $s; Linha = $c.Extent.StartLineNumber; No = $c; Ajuste = Get-ArgumentoNomeado $c 'Ajuste'
+                    Valor = Get-ArgumentoPosicional $c 2 }
+            }
+        })
+        # IDs passados ao Invoke-AjustesCatalogo (literais e as variáveis $ids montadas logo antes)
+        $script:IdsAplicadosSemPerguntaPropria = @(foreach ($s in $script:Otimizadores) {
+            foreach ($c in (Get-ChamadasComando $s 'Invoke-AjustesCatalogo')) {
+                $funcao = Get-FuncaoDoNo $c
+                $texto = Get-TextoFuncoes $s @($funcao)
+                [regex]::Matches($texto, "'([A-Z]{3}-[A-Z0-9-]+)'") | ForEach-Object { $_.Groups[1].Value }
+            }
+        }) | Sort-Object -Unique
+    }
+
+    It 'o catálogo abre no PowerShell 5.1 e é válido (ID, nível, justificativa, como medir, valores)' {
+        $bytes = [System.IO.File]::ReadAllBytes($script:ArquivoCatalogo)
+        ($bytes[0..2] -join ',') | Should -Be '239,187,191'
+        $script:Catalogo.Count | Should -BeGreaterThan 20
+        @(Test-CatalogoAjustes $script:Catalogo) | Should -BeNullOrEmpty
+    }
+
+    It 'separa os níveis: existem ajustes Comprovados, Dependentes e Experimentais' {
+        foreach ($n in 'Comprovado', 'Dependente', 'Experimental') {
+            @($script:Catalogo | Where-Object Nivel -eq $n).Count | Should -BeGreaterThan 0 -Because $n
+        }
+    }
+
+    It 'toda gravação no registro dos otimizadores cita um ajuste do catálogo (exceto voltar ao valor original)' {
+        foreach ($g in $script:Gravacoes) {
+            $onde = "$($g.Script) linha $($g.Linha)"
+            if (-not $g.Ajuste) {
+                # Só a revisão dos ajustes retirados grava sem ID: ela volta ao valor ORIGINAL do cliente
+                $g.Valor | Should -Match '^\$(p\.Destino|destino)$' -Because "$onde grava sem -Ajuste"
+                continue
+            }
+            $a = $script:Catalogo | Where-Object Id -eq $g.Ajuste
+            $a | Should -Not -BeNullOrEmpty -Because "$onde usa o ajuste $($g.Ajuste)"
+            $a.Scripts | Should -Contain ($g.Script -replace '\.ps1$') -Because "$onde"
+        }
+    }
+
+    It 'todo ajuste do catálogo é usado pelo script indicado (nada fica sem uso)' {
+        foreach ($a in $script:Catalogo) {
+            foreach ($s in @($a.Scripts)) {
+                Get-Content (Get-CaminhoScript "$s.ps1") -Raw | Should -Match ([regex]::Escape("'$($a.Id)'")) -Because $a.Id
+            }
+        }
+    }
+
+    It 'ajuste Experimental só é gravado depois de uma pergunta com resposta padrão Não' {
+        $experimentais = @($script:Catalogo | Where-Object Nivel -eq 'Experimental' | ForEach-Object Id)
+        foreach ($g in @($script:Gravacoes | Where-Object { $experimentais -contains $_.Ajuste })) {
+            $padrao = Get-ConfirmacaoAcima $g.No
+            $padrao | Should -Not -BeNullOrEmpty -Because "$($g.Script) linha $($g.Linha) grava $($g.Ajuste) sem perguntar"
+            $padrao | Should -Not -Be '$true' -Because "$($g.Script) linha $($g.Linha)"
+        }
+        foreach ($id in $script:IdsAplicadosSemPerguntaPropria) { $experimentais | Should -Not -Contain $id }
+    }
+
+    It 'os ajustes de hardware/experimentais do Avançado não entram na aplicação em lote' {
+        $sensiveis = 'SystemResponsiveness', 'NetworkThrottlingIndex', 'GPU Priority', 'Priority', 'Scheduling Category',
+            'SFIO Priority', 'HwSchMode', 'Win32PrioritySeparation', 'GlobalTimerResolutionRequests', 'MSISupported', 'PowerThrottlingOff'
+        foreach ($id in $script:IdsAplicadosSemPerguntaPropria) {
+            $a = $script:Catalogo | Where-Object Id -eq $id
+            foreach ($i in @($a.Itens)) { $sensiveis | Should -Not -Contain $i.Name -Because "$id aplicaria $($i.Name) em lote" }
+        }
+    }
+
+    It 'a documentação (Docs/Catalogo-Ajustes.md) lista todos os ajustes' {
+        $doc = Get-Content (Join-Path (Get-RaizKit) 'Docs\Catalogo-Ajustes.md') -Raw -Encoding UTF8
+        foreach ($a in $script:Catalogo) { $doc | Should -Match ([regex]::Escape("``$($a.Id)``")) -Because $a.Id }
+    }
+
+    It 'o catálogo não contém nada proibido pelas regras do projeto' {
+        foreach ($a in $script:Catalogo) {
+            foreach ($i in @($a.Itens)) {
+                $onde = "$($a.Id) $($i.Path)\$($i.Name)"
+                $i.Name | Should -Not -Match '^(DisableAntiSpyware|DisableRealtimeMonitoring|NoAutoUpdate|AUOptions|SvcHostSplitThresholdInKB)$' -Because $onde
+                # Prefetch, SysMain e TRIM nunca são desligados pelo catálogo
+                if ($i.Name -eq 'EnablePrefetcher') { $i.Value | Should -Be 3 -Because $onde }
+                if ($i.Path -match 'Services\\SysMain$' -and $i.Name -eq 'Start') { $i.Value | Should -Not -Be 4 -Because $onde }
+                if ($i.Name -eq 'DisableDeleteNotify') { $i.Value | Should -Be 0 -Because $onde }
+                $i.Path | Should -Not -Match 'HypervisorEnforcedCodeIntegrity|DeviceGuard|Windows Defender|WindowsUpdate\\AU' -Because $onde
+                if ($i.Name -eq 'HwSchMode') { $a.Id | Should -Be 'JOG-AV-HAGS' }
+                if ($i.Path -match 'Multimedia\\SystemProfile') { $a.Nivel | Should -Be 'Experimental' -Because $onde }
+            }
+        }
+    }
+}
+
 Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
     It 'C9: a pergunta da prioridade Alta tem resposta padrão Não' {
         $perguntas = @(Get-ChamadasComando 'Otimizar-Jogos.ps1' 'Confirm-Acao' | Where-Object { $_.Extent.Text -match 'prioridade Alta' })
