@@ -1,8 +1,6 @@
 ﻿#Requires -Version 5.1
-# Regras do projeto (aprovadas na FASE 2), verificadas lendo o código dos scripts.
-# Marcadas com a tag "Conformidade": enquanto a etapa E1 não for concluída, elas
-# FALHAM de propósito e mostram o que ainda precisa ser corrigido. O CI roda esta
-# parte separada, sem bloquear; na E1 ela passa a ser obrigatória.
+# Regras do projeto (decisões aprovadas na E1), verificadas lendo o código dos scripts.
+# Desde a E1 são obrigatórias: qualquer violação reprova o CI.
 
 BeforeDiscovery {
     Import-Module (Join-Path $PSScriptRoot 'Auxiliar.psm1') -Force
@@ -133,7 +131,119 @@ Describe 'Conformidade: <Regra> <Valor> só com confirmação (padrão Não)' -T
     }
 }
 
+Describe 'Conformidade: funções retiradas na E1' -Tag 'Conformidade' {
+    It 'as opções de desligar o HVCI e de excluir pastas no Defender não existem mais' {
+        $nomes = @(Get-DefinicoesFuncao 'Otimizar-Jogos.ps1' | ForEach-Object Name)
+        $nomes | Should -Not -Contain 'Set-IntegridadeMemoria'
+        $nomes | Should -Not -Contain 'Add-ExclusaoDefender'
+    }
+
+    It 'o código C# da sessão não chama ntdll nem psapi (memória do sistema e de outros programas)' {
+        $codigo = (Get-CodigosCSharp 'Otimizar-Jogos.ps1' | Where-Object { $_.Codigo -match 'class KitSessao' }).Codigo
+        $codigo | Should -Not -BeNullOrEmpty
+        $codigo | Should -Not -Match 'ntdll|psapi|AdjustTokenPrivileges'
+    }
+
+    It 'as gravações do perfil MMCSS ficam só na opção experimental do Avançado' {
+        foreach ($valor in 'SystemResponsiveness', 'NetworkThrottlingIndex', 'GPU Priority', 'Priority', 'Scheduling Category', 'SFIO Priority') {
+            foreach ($g in @(Get-GravacoesRegistro $valor)) {
+                Get-FuncaoDoNo $g.No | Should -Be 'Set-PerfilMultimidia' -Because "$($g.Script) linha $($g.Linha)"
+            }
+        }
+    }
+
+    It 'o HAGS só é alterado pela opção manual do Avançado' {
+        foreach ($g in @(Get-GravacoesRegistro 'HwSchMode')) {
+            Get-FuncaoDoNo $g.No | Should -Be 'Set-AgendamentoGpu' -Because "$($g.Script) linha $($g.Linha)"
+        }
+    }
+}
+
+Describe 'Conformidade: nenhuma chamada a função inexistente em <Nome>' -Tag 'Conformidade' -ForEach @(
+    @{ Nome = 'Otimizar-Jogos.ps1' }, @{ Nome = 'Otimizar-Windows.ps1' }, @{ Nome = 'Limpeza-Profunda.ps1' },
+    @{ Nome = 'Diagnostico-PC.ps1' }, @{ Nome = 'Reparar-Windows.ps1' }, @{ Nome = 'Pos-Formatacao.ps1' },
+    @{ Nome = 'KitComum.psm1' }
+) {
+    It 'toda função chamada existe no script, no módulo comum ou no Windows' {
+        $definidas = @(Get-DefinicoesFuncao $Nome | ForEach-Object Name) + @(Get-DefinicoesFuncao 'KitComum.psm1' | ForEach-Object Name)
+        # Comandos que só existem no Windows 10/11 cliente (o CI roda no Windows Server)
+        $soCliente = @('Checkpoint-Computer', 'Enable-ComputerRestore', 'Disable-ComputerRestore', 'Get-ComputerRestorePoint')
+        $ast = Get-AstScript $Nome
+        $faltando = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -match '^[A-Za-z]+-[A-Za-z]+$' } |
+            Sort-Object -Unique | Where-Object {
+                $definidas -notcontains $_ -and $soCliente -notcontains $_ -and -not (Get-Command $_ -ErrorAction SilentlyContinue)
+            })
+        $faltando | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Conformidade: backup antes de alterar (E2)' -Tag 'Conformidade' {
+    BeforeAll {
+        $script:Otimizadores = @('Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1')
+        $script:Exportadas = @(Get-ChamadasComando 'KitComum.psm1' 'Export-ModuleMember' |
+            ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) } |
+            ForEach-Object Value | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' -and $_ -ne 'Export-ModuleMember' })
+    }
+
+    It 'o módulo exporta as funções de backup e registro' {
+        foreach ($f in 'Set-Reg', 'Add-Backup', 'Backup-ValorRegistro', 'Import-Backup', 'Restore-EntradaRegistro') {
+            $script:Exportadas | Should -Contain $f
+        }
+        foreach ($f in $script:Exportadas) { @(Get-DefinicoesFuncao 'KitComum.psm1' | ForEach-Object Name) | Should -Contain $f }
+    }
+
+    It 'os otimizadores importam o KitComum e não têm cópias próprias das funções dele' {
+        foreach ($s in $script:Otimizadores) {
+            @(Get-ChamadasComando $s 'Import-Module').Count | Should -BeGreaterThan 0 -Because $s
+            $locais = @(Get-DefinicoesFuncao $s | ForEach-Object Name | Where-Object { $script:Exportadas -contains $_ })
+            $locais | Should -BeNullOrEmpty -Because "$s redefine funções do módulo"
+        }
+    }
+
+    It 'o módulo grava o backup ANTES de criar a chave ou o valor' {
+        $texto = Get-TextoFuncoes 'KitComum.psm1' @('Set-Reg')
+        $texto.IndexOf('Backup-ValorRegistro') | Should -BeLessThan $texto.IndexOf('New-ItemProperty')
+        $texto.IndexOf("Kind = 'RegKeyCriada'") | Should -BeLessThan $texto.IndexOf('New-Item -Path')
+    }
+
+    It 'os otimizadores só gravam no registro pelo Set-Reg (exceto a frequência do ponto de restauração)' {
+        foreach ($s in $script:Otimizadores) {
+            foreach ($cmd in 'New-ItemProperty', 'Set-ItemProperty') {
+                foreach ($c in (Get-ChamadasComando $s $cmd)) {
+                    $c.Extent.Text | Should -Match 'SystemRestorePointCreationFrequency' -Because "$s linha $($c.Extent.StartLineNumber)"
+                }
+            }
+        }
+    }
+
+    It 'o resultado do backup é conferido antes das alterações que não são de registro' {
+        foreach ($s in $script:Otimizadores) {
+            foreach ($c in (Get-ChamadasComando $s 'Add-Backup')) {
+                $pai = $c.Parent
+                # Add-Backup solto (sem usar o resultado) é um backup que pode falhar em silêncio
+                ($pai -is [System.Management.Automation.Language.PipelineAst] -and
+                    ($pai.Parent -is [System.Management.Automation.Language.NamedBlockAst] -or
+                     $pai.Parent -is [System.Management.Automation.Language.StatementBlockAst])) |
+                    Should -BeFalse -Because "$s linha $($c.Extent.StartLineNumber) ignora o resultado do Add-Backup"
+            }
+        }
+    }
+}
+
 Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
+    It 'C9: a pergunta da prioridade Alta tem resposta padrão Não' {
+        $perguntas = @(Get-ChamadasComando 'Otimizar-Jogos.ps1' 'Confirm-Acao' | Where-Object { $_.Extent.Text -match 'prioridade Alta' })
+        $perguntas.Count | Should -BeGreaterThan 0
+        foreach ($c in $perguntas) { Get-ArgumentoPosicional $c 1 | Should -Be '$false' }
+    }
+
+    It 'C9: o modo automático nunca usa prioridade Alta' {
+        $chamadas = @(Get-ChamadasComando 'Otimizar-Jogos.ps1' 'Start-SessaoJogo' | Where-Object { (Get-FuncaoDoNo $_) -eq 'Start-MonitorJogos' })
+        $chamadas.Count | Should -BeGreaterThan 0
+        foreach ($c in $chamadas) { Get-ArgumentoPosicional $c 1 | Should -BeNullOrEmpty }
+    }
+
     It 'C9: a prioridade Alta do jogo é opcional (não é aplicada sem condição)' {
         $ast = Get-AstScript 'Otimizar-Jogos.ps1'
         $atribuicoes = @($ast.FindAll({

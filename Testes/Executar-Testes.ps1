@@ -13,7 +13,8 @@
         Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 
 .PARAMETER Conformidade
-    Roda só os testes das regras do projeto (tag Conformidade).
+    Roda só os testes das regras do projeto (tag Conformidade). Sem este
+    parâmetro, todos os testes rodam, inclusive os de conformidade.
 
 .PARAMETER SemAnalisador
     Não roda o PSScriptAnalyzer.
@@ -62,7 +63,6 @@ if ($Conformidade) {
     $config.Filter.Tag = 'Conformidade'
     $config.TestResult.OutputPath = Join-Path $PastaResultados 'conformidade.xml'
 } else {
-    $config.Filter.ExcludeTag = 'Conformidade'
     $config.TestResult.OutputPath = Join-Path $PastaResultados 'testes.xml'
 }
 $resultado = Invoke-Pester -Configuration $config
@@ -79,7 +79,7 @@ if (-not $SemAnalisador -and -not $Conformidade) {
         Write-Host ''
         Write-Host '== PSScriptAnalyzer ==' -ForegroundColor Cyan
         $config = Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'
-        $achados = @(Get-ChildItem -Path $raiz -Filter '*.ps1' -File | ForEach-Object {
+        $achados = @(Get-ChildItem -Path $raiz -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | ForEach-Object {
             Invoke-ScriptAnalyzer -Path $_.FullName -Settings $config
         })
         $achados | Select-Object ScriptName, Line, Severity, RuleName, Message |

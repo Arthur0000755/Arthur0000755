@@ -10,21 +10,22 @@
     [2] Medir FPS: mostra um contador de FPS ao vivo por cima do jogo e grava o
         FPS médio e o 1% low até você apertar Ctrl+Shift+F (ou fechar o jogo).
         Usa o PresentMon (ferramenta gratuita e oficial da Intel). Meça ANTES e DEPOIS.
-    [3] Otimizações para jogos: Modo de Jogo, Game DVR desligado, prioridade de
-        CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos
-        em janela, aceleração do mouse desligada, plano de energia e perfil de
-        memória conforme a RAM instalada.
-    [4] Modo Sessão de Jogo: enquanto o jogo está aberto, dá prioridade a ele,
-        baixa a prioridade de launchers/navegadores, pausa o Windows Update,
-        libera a memória em espera (PCs com até 16 GB) e mede a temperatura.
-        Tudo volta ao normal quando o jogo fecha.
+    [3] Otimizações para jogos: Modo de Jogo, Game DVR desligado, otimização de
+        jogos em janela, aceleração do mouse desligada, plano de energia e
+        verificação da memória virtual e da compressão de memória.
+    [4] Modo Sessão de Jogo: enquanto o jogo está aberto, impede o Windows de
+        economizar energia nele, baixa a prioridade de launchers/navegadores,
+        pausa o Windows Update e mede RAM e temperatura. Prioridade Alta para o
+        jogo é opcional (desligada por padrão). Tudo volta ao normal quando o
+        jogo fecha.
         No modo automático, uma tarefa agendada (escondida) inicia a sessão
         sozinha sempre que um jogo abre.
     [5] Prioridade de CPU permanente para um jogo (pelo registro).
     [6] Forçar um jogo a usar a placa de vídeo dedicada (notebooks).
     [7] Histórico de medições, com a comparação antes x depois.
-    [8] Avançado: VBS/HVCI, modo MSI, Win32PrioritySeparation, timer global,
-        Power Throttling e exclusão do Defender.
+    [8] Avançado: modo MSI, Win32PrioritySeparation, timer global, Power
+        Throttling, agendamento de GPU por hardware (HAGS) e perfil multimídia
+        (MMCSS, experimental). Nada disso é aplicado sem confirmação.
     [9] Modo automático: liga/desliga a tarefa agendada da sessão de jogo.
     [R] Restaurar: desfaz tudo o que este script alterou.
 
@@ -36,6 +37,10 @@
 .PARAMETER SessaoJogo
     Inicia direto o Modo Sessão de Jogo para o executável informado (ex.: cs2.exe).
 
+.PARAMETER PrioridadeAlta
+    Usado com -SessaoJogo: dá prioridade de CPU Alta ao jogo durante a sessão.
+    Desligado por padrão (alguns anti-cheats bloqueiam ou não gostam disso).
+
 .PARAMETER Monitor
     Uso interno do modo automático: fica esperando um jogo abrir e inicia a
     sessão sozinho. É executado escondido pela tarefa agendada.
@@ -43,9 +48,10 @@
 .EXAMPLE
     .\Otimizar-Jogos.ps1
     .\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe
+    .\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe -PrioridadeAlta
 #>
 [CmdletBinding()]
-param([switch]$Simular, [string]$SessaoJogo, [switch]$Monitor)
+param([switch]$Simular, [string]$SessaoJogo, [switch]$Monitor, [switch]$PrioridadeAlta)
 
 $ErrorActionPreference = 'Continue'
 
@@ -59,6 +65,7 @@ if (-not $ehAdmin -or $PSVersionTable.PSEdition -eq 'Core') {
     if ($Simular) { $argumentos += '-Simular' }
     if ($SessaoJogo) { $argumentos += '-SessaoJogo', "`"$SessaoJogo`"" }
     if ($Monitor) { $argumentos += '-Monitor' }
+    if ($PrioridadeAlta) { $argumentos += '-PrioridadeAlta' }
     $inicio = @{ FilePath = 'powershell.exe'; ArgumentList = $argumentos }
     if (-not $ehAdmin) { $inicio.Verb = 'RunAs' }
     Start-Process @inicio
@@ -74,27 +81,28 @@ $Script:NomeTarefa       = 'KitManutencao - Sessao de Jogo'
 $Script:ScriptInstalado  = Join-Path $Script:DataDir 'Otimizar-Jogos.ps1'
 $Script:AutoConfigFile   = Join-Path $Script:DataDir 'jogos-sessao.json'
 $Script:AutoLogFile      = Join-Path $Script:DataDir 'sessao-automatica.txt'
+$Script:ExperimentaisFile = Join-Path $Script:DataDir 'ajustes-experimentais.json'
 $Script:CacheDisco  = @{}
 New-Item -Path $Script:DataDir -ItemType Directory -Force | Out-Null
+
+# Funções comuns do kit (log, backup e registro com verificações): KitComum.psm1, na mesma pasta
+$moduloComum = Join-Path $PSScriptRoot 'KitComum.psm1'
+if (-not (Test-Path -LiteralPath $moduloComum)) {
+    Write-Host "Arquivo KitComum.psm1 não encontrado em $PSScriptRoot. Copie a pasta do kit inteira." -ForegroundColor Red
+    if (-not $Monitor) { Read-Host 'Pressione ENTER para sair' | Out-Null }
+    exit 1
+}
+Import-Module $moduloComum -Force -DisableNameChecking
+Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular
+$Script:BackupOk = (Import-Backup) -or $Simular
+if (-not $Script:BackupOk) {
+    # O KitComum bloqueia toda alteração enquanto o backup existente estiver ilegível
+    Write-Log "Mova ou corrija o arquivo $Script:BackupFile: até lá, nenhuma alteração será feita." 'ERRO'
+}
 
 # ---------------------------------------------------------------------------
 # Utilitários
 # ---------------------------------------------------------------------------
-function Write-Log {
-    param([string]$Mensagem, [ValidateSet('INFO', 'OK', 'AVISO', 'ERRO', 'TITULO')][string]$Nivel = 'INFO')
-    $cor = switch ($Nivel) { 'OK' { 'Green' } 'AVISO' { 'Yellow' } 'ERRO' { 'Red' } 'TITULO' { 'Cyan' } default { 'Gray' } }
-    if ($Nivel -eq 'TITULO') { Write-Host '' }
-    Write-Host $Mensagem -ForegroundColor $cor
-    try { Add-Content -Path $Script:LogFile -Encoding UTF8 -Value ('[{0:HH:mm:ss}] [{1}] {2}' -f (Get-Date), $Nivel, $Mensagem) } catch { }
-}
-
-function Confirm-Acao([string]$Pergunta, [bool]$Padrao = $false) {
-    $sufixo = if ($Padrao) { '[S/n]' } else { '[s/N]' }
-    $r = Read-Host "$Pergunta $sufixo"
-    if ([string]::IsNullOrWhiteSpace($r)) { return $Padrao }
-    return $r.Trim().ToUpper().StartsWith('S')
-}
-
 function Test-Notebook { [bool](Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue) }
 
 # Placas de vídeo físicas (ignora adaptadores virtuais de acesso remoto/streaming)
@@ -180,89 +188,8 @@ function Get-NvidiaSmi {
 }
 
 # ---------------------------------------------------------------------------
-# Backup e registro (guarda só o valor ORIGINAL de cada item)
+# Registro (o backup e o Set-Reg com verificações ficam no KitComum.psm1)
 # ---------------------------------------------------------------------------
-$Script:Backup = New-Object System.Collections.ArrayList
-$Script:BackupChaves = @{}
-
-# Lê um arquivo JSON que guarda uma LISTA e devolve os itens um por um.
-# No Windows PowerShell 5.1 o ConvertFrom-Json entrega a lista inteira como um único
-# objeto: "@(... | ConvertFrom-Json)" virava uma lista com um item só (a lista toda).
-# Também desfaz listas aninhadas gravadas por versões anteriores com esse problema.
-function Expand-ListaJson($Item) {
-    if ($null -eq $Item) { return }
-    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
-    else { $Item }
-}
-
-function Read-ListaJson([string]$Arquivo) {
-    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
-    Expand-ListaJson $dados
-}
-
-function Get-ChaveBackup($e) { '{0}|{1}|{2}' -f $e.Kind, $e.Path, $e.Name }
-
-if (Test-Path $Script:BackupFile) {
-    foreach ($e in @(Read-ListaJson $Script:BackupFile)) {
-        [void]$Script:Backup.Add($e); $Script:BackupChaves[(Get-ChaveBackup $e)] = $true
-    }
-}
-
-function Add-Backup([hashtable]$Entrada) {
-    $chave = Get-ChaveBackup $Entrada
-    if ($Script:BackupChaves.ContainsKey($chave)) { return }
-    $Script:BackupChaves[$chave] = $true
-    [void]$Script:Backup.Add([pscustomobject]$Entrada)
-}
-
-function Save-Backup {
-    if ($Simular -or $Script:Backup.Count -eq 0) { return }
-    ConvertTo-Json -InputObject $Script:Backup.ToArray() -Depth 5 | Set-Content -Path $Script:BackupFile -Encoding UTF8
-}
-
-function Set-Reg {
-    param([string]$Path, [string]$Name, $Value,
-        [ValidateSet('DWord', 'String')][string]$Type = 'DWord')
-    if ($Simular) { Write-Log "  [simulação] $Path\$Name = $Value"; return }
-    try {
-        $entrada = @{ Kind = 'Registry'; Path = $Path; Name = $Name; Existed = $false; Value = $null; Type = $null }
-        if (Test-Path $Path) {
-            $item = Get-Item -Path $Path
-            if ($item.GetValueNames() -contains $Name) {
-                $entrada.Existed = $true
-                $entrada.Value = $item.GetValue($Name)
-                $entrada.Type = $item.GetValueKind($Name).ToString()
-            }
-        } else {
-            # Guarda a chave mais alta que será criada, para apagá-la ao restaurar
-            $nova = $Path
-            $pai = Split-Path $Path -Parent
-            while ($pai -and -not (Test-Path $pai)) { $nova = $pai; $pai = Split-Path $pai -Parent }
-            New-Item -Path $Path -Force | Out-Null
-            Add-Backup @{ Kind = 'RegKeyCriada'; Path = $nova; Name = '' }
-        }
-        Add-Backup $entrada
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
-    } catch {
-        Write-Log "  Falha ao gravar $Path\$Name : $($_.Exception.Message)" 'ERRO'
-    }
-}
-
-function Get-Reg([string]$Path, [string]$Name) {
-    (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
-}
-
-# Verdadeiro se a chave (e as subchaves) não têm nenhum valor
-function Test-ChaveVazia([string]$Path) {
-    $item = Get-Item -Path $Path -ErrorAction SilentlyContinue
-    if (-not $item) { return $true }
-    if ($item.ValueCount -gt 0) { return $false }
-    foreach ($sub in @(Get-ChildItem -Path $Path -ErrorAction SilentlyContinue)) {
-        if (-not (Test-ChaveVazia $sub.PSPath)) { return $false }
-    }
-    return $true
-}
-
 # Altera uma opção dentro de DirectXUserGlobalSettings ("Chave=Valor;Chave2=Valor2;")
 function Set-OpcaoDirectX([string]$Chave, [string]$Valor) {
     $caminho = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
@@ -816,17 +743,19 @@ function Invoke-Verificacao {
     if ($dvr -ne 0) { & $ruim 'Gravação em segundo plano (Game DVR) ligada' 'Desligada pela opção [3].'; $problemas++ } else { & $ok 'Game DVR desligado' }
 
     $hags = Get-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode'
-    if ($hags -eq 2) { & $ok 'Agendamento de GPU acelerado por hardware ativo' }
-    else { Write-Host '  [i]    Agendamento de GPU por hardware desligado (pode ser ativado na opção [3])' -ForegroundColor Cyan }
+    $textoHags = switch ($hags) { 2 { 'ligado' } 1 { 'desligado' } default { 'padrão do driver' } }
+    Write-Host "  [i]    Agendamento de GPU por hardware (HAGS): $textoHags. O efeito depende da placa e do driver; teste na opção [8] > [5] medindo o FPS antes e depois." -ForegroundColor Cyan
 
     $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
     if ($dg -and @($dg.SecurityServicesRunning) -contains 2) {
-        Write-Host '  [i]    Integridade de Memória (VBS) ativa: pode custar alguns % de FPS. Veja a opção [8] > [1].' -ForegroundColor Cyan
+        & $ok 'Integridade de Memória (proteção do Windows) ativa'
+    } elseif ($dg) {
+        Write-Host '  [i]    Integridade de Memória desligada. Recomendado ligar: Segurança do Windows > Segurança do dispositivo > Isolamento de núcleo.' -ForegroundColor Cyan
     }
 
     $separacao = Get-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation'
     if ($separacao -eq 24) {
-        & $ruim 'Windows configurado para priorizar "serviços em segundo plano" (modo servidor)' 'Use a opção [8] > [3] para priorizar o programa em primeiro plano (o jogo).'; $problemas++
+        & $ruim 'Windows configurado para priorizar "serviços em segundo plano" (modo servidor)' 'Use a opção [8] > [2] para priorizar o programa em primeiro plano (o jogo).'; $problemas++
     }
 
     # Discos: Windows e pastas de jogos
@@ -842,17 +771,6 @@ function Invoke-Verificacao {
     } elseif ($pastasJogos.Count -gt 0) {
         & $ok "Pastas de jogos em SSD ($($pastasJogos.Count) encontrada(s))"
     }
-
-    # Defender verificando os arquivos dos jogos
-    try {
-        $mp = Get-MpComputerStatus -ErrorAction Stop
-        if ($mp.RealTimeProtectionEnabled -and $pastasJogos.Count -gt 0) {
-            $exclusoes = @((Get-MpPreference).ExclusionPath)
-            if (@($pastasJogos | Where-Object { $exclusoes -notcontains $_ }).Count -gt 0) {
-                Write-Host '  [i]    O Defender verifica cada arquivo que o jogo carrega. Uma exclusão pode reduzir carregamentos: opção [8] > [6].' -ForegroundColor Cyan
-            }
-        }
-    } catch { }
 
     Write-Host '  [i]    Temperatura: o [4] Modo Sessão de Jogo mostra no fim se a CPU/GPU esquentou e perdeu velocidade jogando.' -ForegroundColor Cyan
 
@@ -907,7 +825,7 @@ function Select-ProcessoJogo {
 
 function Get-Historico {
     if (-not (Test-Path $Script:FpsFile)) { return @() }
-    return @(Get-Content $Script:FpsFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+    return @(Read-ListaJson $Script:FpsFile)
 }
 
 function Measure-Fps {
@@ -1031,7 +949,7 @@ function Set-PlanoEnergiaJogos {
     }
     if ($alvo -eq $atual) { Write-Log '  - Plano de energia já otimizado'; return }
     if ($Simular) { Write-Log "  [simulação] ativar plano de energia $alvo"; return }
-    if ($atual) { Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual } }
+    if ($atual -and -not (Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual })) { return }
     & powercfg.exe /setactive $alvo
     if ($LASTEXITCODE -eq 0) { Write-Log '  + Plano de energia de alto desempenho ativado' 'OK' }
     else { Write-Log '  ! Não foi possível trocar o plano de energia' 'AVISO' }
@@ -1052,7 +970,9 @@ function Set-PerfilRam {
             Write-Log '  [simulação] memória virtual -> gerenciada pelo Windows'
         } else {
             try {
-                Add-Backup @{ Kind = 'PageFile'; Path = 'Win32_ComputerSystem'; Name = 'AutomaticManagedPagefile'; Value = $false }
+                if (-not (Add-Backup @{ Kind = 'PageFile'; Path = 'Win32_ComputerSystem'; Name = 'AutomaticManagedPagefile'; Value = $false })) {
+                    throw 'sem backup, a memória virtual não foi alterada'
+                }
                 Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop
                 Write-Log '  + Memória virtual voltou a ser gerenciada pelo Windows (vale após reiniciar)' 'OK'
             } catch { Write-Log "  ! Memória virtual: $($_.Exception.Message)" 'AVISO' }
@@ -1061,47 +981,38 @@ function Set-PerfilRam {
         Write-Log '  - Memória virtual OK'
     }
 
-    # Compressão de memória: com até 16-24 GB evita usar o disco; com 32 GB+ só gasta CPU
+    # Compressão de memória: mecanismo nativo do Windows, mantido como está.
+    # Se estiver desligada (por outro programa ou versão anterior do kit), oferece religar.
     $mm = $null
     try { $mm = Get-MMAgent -ErrorAction Stop } catch { }
-    if ($mm) {
-        $querCompressao = $ramGB -lt 32
-        if ([bool]$mm.MemoryCompression -eq $querCompressao) {
-            Write-Log ('  - Compressão de memória já está {0}' -f $(if ($querCompressao) { 'ligada' } else { 'desligada' }))
-        } else {
-            if ($querCompressao) {
-                # A compressão de memória depende do serviço SysMain
-                $chaveSysMain = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysMain'
-                if ((Get-Reg $chaveSysMain 'Start') -eq 4) {
-                    Set-Reg $chaveSysMain 'Start' 2
-                    if (-not $Simular) { Start-Service -Name SysMain -ErrorAction SilentlyContinue }
-                    Write-Log '  + SysMain reativado (a compressão de memória depende dele)' 'OK'
-                }
+    if ($mm -and [bool]$mm.MemoryCompression) {
+        Write-Log '  - Compressão de memória ligada (padrão do Windows, mantida)'
+    } elseif ($mm) {
+        Write-Log '  ! Compressão de memória desligada. O padrão do Windows é ligada: com a RAM cheia, ela evita usar o disco.' 'AVISO'
+        if (Confirm-Acao 'Religar a compressão de memória (padrão do Windows)?' $true) {
+            # A compressão de memória depende do serviço SysMain
+            $chaveSysMain = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysMain'
+            if ((Get-Reg $chaveSysMain 'Start') -eq 4) {
+                Set-Reg $chaveSysMain 'Start' 2
+                if (-not $Simular) { Start-Service -Name SysMain -ErrorAction SilentlyContinue }
+                Write-Log '  + SysMain reativado (a compressão de memória depende dele)' 'OK'
             }
             if ($Simular) {
-                Write-Log "  [simulação] compressão de memória -> $(if ($querCompressao) { 'ligada' } else { 'desligada' })"
+                Write-Log '  [simulação] compressão de memória -> ligada'
             } else {
-                Add-Backup @{ Kind = 'MMAgent'; Path = 'MMAgent'; Name = 'MemoryCompression'; Value = [bool]$mm.MemoryCompression }
                 try {
-                    if ($querCompressao) {
-                        Enable-MMAgent -MemoryCompression -ErrorAction Stop
-                        Write-Log '  + Compressão de memória ligada: com pouca RAM ela evita usar o disco' 'OK'
-                    } else {
-                        Disable-MMAgent -MemoryCompression -ErrorAction Stop
-                        Write-Log '  + Compressão de memória desligada: com 32 GB ou mais ela só gasta CPU' 'OK'
+                    if (-not (Add-Backup @{ Kind = 'MMAgent'; Path = 'MMAgent'; Name = 'MemoryCompression'; Value = $false })) {
+                        throw 'sem backup, a compressão de memória não foi alterada'
                     }
+                    Enable-MMAgent -MemoryCompression -ErrorAction Stop
+                    Write-Log '  + Compressão de memória religada' 'OK'
                 } catch { Write-Log "  ! Compressão de memória: $($_.Exception.Message)" 'AVISO' }
             }
         }
     }
 
-    # Agrupa os serviços do Windows em menos processos svchost conforme a RAM
-    $ramKB = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1KB)
-    Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control' 'SvcHostSplitThresholdInKB' $ramKB
-    Write-Log '  + Serviços do Windows agrupados em menos processos (svchost) conforme a RAM' 'OK'
-
     if ($ramGB -le 16) {
-        Write-Log "  i Com $ramGB GB, jogue com o [4] Modo Sessão de Jogo: ele libera a memória em espera e reduz as travadas."
+        Write-Log "  i Com $ramGB GB, feche navegador e launchers antes de jogar. O [4] Modo Sessão de Jogo mostra no fim a RAM livre mínima."
     }
 }
 
@@ -1120,30 +1031,17 @@ function Invoke-OtimizacoesJogo {
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
     Write-Log '  + Game DVR (gravação em segundo plano) desligado' 'OK'
 
-    # Prioridade de CPU/GPU para jogos (agendador multimídia do Windows)
-    $perfil = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-    Set-Reg $perfil 'SystemResponsiveness' 10
-    Set-Reg $perfil 'NetworkThrottlingIndex' 0xffffffff
-    $games = "$perfil\Tasks\Games"
-    Set-Reg $games 'GPU Priority' 8
-    Set-Reg $games 'Priority' 6
-    Set-Reg $games 'Scheduling Category' 'High' 'String'
-    Set-Reg $games 'SFIO Priority' 'High' 'String'
-    Write-Log '  + Prioridade de CPU e GPU para jogos aumentada' 'OK'
+    # Agendador multimídia (MMCSS): fica no padrão do Windows. O perfil para jogos
+    # é experimental e só é aplicado pelo [8] Avançado, com confirmação.
+    Invoke-RevisaoAjustesAntigos
 
     # Otimizações para jogos em janela/sem borda (menos latência; Windows 11)
     Set-OpcaoDirectX 'SwapEffectUpgradeEnable' '1'
     Write-Log '  + Otimização de jogos em janela ativada' 'OK'
 
-    # Agendamento de GPU acelerado por hardware (HAGS)
-    $build = [int](Get-CimInstance Win32_OperatingSystem).BuildNumber
-    $hags = Get-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode'
-    if ($build -ge 19041 -and $hags -ne 2) {
-        if (Confirm-Acao 'Ativar "Agendamento de GPU acelerado por hardware"? (recomendado para NVIDIA GTX 1000+ / AMD RX 5000+, exige reiniciar)' $true) {
-            Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode' 2
-            Write-Log '  + Agendamento de GPU por hardware ativado' 'OK'
-        }
-    }
+    # Agendamento de GPU por hardware (HAGS): não é alterado aqui. O efeito depende da
+    # placa, do driver e do jogo; o técnico testa pelo [8] Avançado medindo o FPS.
+    Write-Log '  - Agendamento de GPU por hardware (HAGS) mantido como está (opcional no [8] Avançado)'
 
     # Aceleração do mouse ("Aprimorar precisão do ponteiro") atrapalha a mira
     if (Confirm-Acao 'Desligar a aceleração do mouse (mira mais precisa em jogos de tiro)?' $true) {
@@ -1154,8 +1052,7 @@ function Invoke-OtimizacoesJogo {
     }
 
     Set-PerfilRam
-    Save-Backup
-
+    $null = Save-Backup
     # A otimização geral roda antes do plano de energia, para não trocar o
     # "Desempenho Máximo" pelo "Alto desempenho" que ela usa.
     $geral = Join-Path $PSScriptRoot 'Otimizar-Windows.ps1'
@@ -1166,7 +1063,7 @@ function Invoke-OtimizacoesJogo {
     }
 
     Set-PlanoEnergiaJogos
-    Save-Backup
+    $null = Save-Backup
     Write-Host ''
     Write-Host 'REINICIE o PC e depois meça o FPS de novo (opção [2]) para comparar.' -ForegroundColor Yellow
 }
@@ -1193,98 +1090,26 @@ function Set-GpuDedicada {
 
     # GpuPreference=2 = "Alto desempenho" em Configurações > Sistema > Tela > Elementos gráficos
     Set-Reg 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' $caminho 'GpuPreference=2;' 'String'
-    Save-Backup
+    $null = Save-Backup
     Write-Log "  + $(Split-Path $caminho -Leaf) vai usar a placa de vídeo de alto desempenho" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se ele tiver launcher, repita para o .exe do jogo (não só do launcher).' -ForegroundColor Gray
 }
 
 # ---------------------------------------------------------------------------
-# [5] Integridade de Memória (VBS/HVCI)
-# ---------------------------------------------------------------------------
-function Set-IntegridadeMemoria {
-    Write-Log '[VBS] Integridade de Memória' 'TITULO'
-    $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
-    $ativa = $dg -and @($dg.SecurityServicesRunning) -contains 2
-    if (-not $ativa) { Write-Log 'A Integridade de Memória já está desligada.' 'OK'; return }
-
-    Write-Host 'A Integridade de Memória é uma proteção contra malware avançado.' -ForegroundColor Yellow
-    Write-Host 'Desligá-la pode dar alguns % de FPS em alguns jogos, mas REDUZ A SEGURANÇA do PC.' -ForegroundColor Yellow
-    Write-Host 'Alguns jogos com anti-cheat (ex.: Valorant, FACEIT) podem exigi-la ligada.' -ForegroundColor Yellow
-    if (-not (Confirm-Acao 'Desligar mesmo assim? (pode ser religada pela opção [R] ou em Segurança do Windows)' $false)) { return }
-    Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled' 0
-    Save-Backup
-    Write-Log '  + Integridade de Memória desligada (vale após reiniciar)' 'OK'
-}
-
-# ---------------------------------------------------------------------------
 # [4] Modo Sessão de Jogo (temporário: tudo volta ao normal quando o jogo fecha)
 # ---------------------------------------------------------------------------
+# Só ajusta o próprio jogo (EcoQoS). Não mexe na memória do sistema nem de outros
+# programas: limpar a memória em espera ou esvaziar processos prejudica o cache do Windows.
 $Script:CodigoSessao = @'
 using System;
 using System.Runtime.InteropServices;
 
 public static class KitSessao {
     [StructLayout(LayoutKind.Sequential)]
-    struct LUID { public uint LowPart; public int HighPart; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct TOKEN_PRIVILEGES { public int PrivilegeCount; public LUID Luid; public int Attributes; }
-
-    [StructLayout(LayoutKind.Sequential)]
     struct POWER_THROTTLING { public uint Version; public uint ControlMask; public uint StateMask; }
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool OpenProcessToken(IntPtr processo, int acesso, out IntPtr token);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool LookupPrivilegeValue(string sistema, string nome, out LUID luid);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool AdjustTokenPrivileges(IntPtr token, bool desativarTodos, ref TOKEN_PRIVILEGES novo, int tamanho, IntPtr anterior, IntPtr tamanhoRetorno);
-
-    [DllImport("kernel32.dll")]
-    static extern IntPtr GetCurrentProcess();
-
-    [DllImport("kernel32.dll")]
-    static extern bool CloseHandle(IntPtr handle);
-
-    [DllImport("ntdll.dll")]
-    static extern int NtSetSystemInformation(int classe, ref int informacao, int tamanho);
-
-    [DllImport("psapi.dll")]
-    static extern bool EmptyWorkingSet(IntPtr processo);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetProcessInformation(IntPtr processo, int classe, ref POWER_THROTTLING info, int tamanho);
-
-    static bool privilegioAtivo;
-
-    static bool AtivarPrivilegio(string nome) {
-        IntPtr token;
-        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) return false;  // ADJUST_PRIVILEGES | QUERY
-        try {
-            TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES();
-            tp.PrivilegeCount = 1;
-            tp.Attributes = 2;  // SE_PRIVILEGE_ENABLED
-            if (!LookupPrivilegeValue(null, nome, out tp.Luid)) return false;
-            if (!AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) return false;
-            return Marshal.GetLastWin32Error() == 0;
-        } finally {
-            CloseHandle(token);
-        }
-    }
-
-    // Esvazia a lista de memória "em espera" (o mesmo que o ISLC/RAMMap fazem). Retorna o NTSTATUS (0 = ok).
-    public static int LimparMemoriaEspera() {
-        if (!privilegioAtivo) privilegioAtivo = AtivarPrivilegio("SeProfileSingleProcessPrivilege");
-        int comando = 4;  // MemoryPurgeStandbyList
-        return NtSetSystemInformation(80, ref comando, 4);  // SystemMemoryListInformation
-    }
-
-    // Tira da RAM as páginas de um processo parado (elas voltam do disco/cache se ele precisar)
-    public static bool EsvaziarMemoria(IntPtr processo) {
-        return EmptyWorkingSet(processo);
-    }
 
     // Impede o Windows de reduzir a velocidade do processo para economizar energia (EcoQoS)
     public static bool SemLimiteEnergia(IntPtr processo) {
@@ -1297,7 +1122,7 @@ public static class KitSessao {
 }
 '@
 
-# Programas que não precisam de CPU nem de RAM enquanto o cliente joga.
+# Programas que não precisam de prioridade de CPU enquanto o cliente joga.
 # Não inclui Discord, OBS e similares (usados durante o jogo).
 $Script:AppsSegundoPlano = @(
     'OneDrive', 'GoogleDriveFS', 'Dropbox', 'MEGAsync',
@@ -1362,17 +1187,12 @@ function Restore-Sessao([hashtable]$Prioridades, [string[]]$Servicos) {
     if (@($Servicos).Count) { Write-Log "  + Serviços retomados: $($Servicos -join ', ')" 'OK' }
 }
 
-function Start-SessaoJogo([string]$Exe) {
+function Start-SessaoJogo([string]$Exe, [bool]$PrioridadeAlta = $false) {
     if ($Exe -notlike '*.exe') { $Exe += '.exe' }
     $nome = [IO.Path]::GetFileNameWithoutExtension($Exe)
     try { $Host.UI.RawUI.WindowTitle = "Sessão de jogo: $Exe" } catch { }
     Write-Log "[Sessão de jogo] $Exe" 'TITULO'
     if (-not (Initialize-KitSessao)) { return }
-
-    $ramGB = Get-RamGB
-    $liberarRam = $ramGB -le 16
-    # Limpa a memória em espera quando a RAM livre cai abaixo deste valor (como o ISLC)
-    $limiarLivreMB = if ($ramGB -le 8) { 512 } else { 1024 }
 
     $jogo = @(Get-Process -Name $nome -ErrorAction SilentlyContinue)
     if ($jogo.Count -eq 0) {
@@ -1395,11 +1215,11 @@ function Start-SessaoJogo([string]$Exe) {
     }
 
     if ($Simular) {
-        Write-Log "  [simulação] prioridade Alta e sem economia de energia para $Exe"
+        $textoPrioridade = if ($PrioridadeAlta) { 'prioridade Alta e ' } else { '' }
+        Write-Log "  [simulação] $($textoPrioridade)sem economia de energia para $Exe"
         $apps = @(Get-Process -Name $Script:AppsSegundoPlano -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
         Write-Log "  [simulação] prioridade baixa para: $($apps -join ', ')"
         Write-Log "  [simulação] pausar serviços em execução entre: $($servicos -join ', ')"
-        if ($liberarRam) { Write-Log "  [simulação] limpar a memória em espera quando a RAM livre ficar abaixo de $limiarLivreMB MB" }
         return
     }
 
@@ -1407,7 +1227,7 @@ function Start-SessaoJogo([string]$Exe) {
     $prioridades = @{}
     $inicio = Get-Date
     $motivo = 'encerrada'
-    $limpezas = 0; $ultimaLimpeza = [datetime]::MinValue; $livreMinimoMB = [int]::MaxValue
+    $livreMinimoMB = [int]::MaxValue
     $amostrasCpu = 0; $cpuLimitada = 0; $cpuMinimo = 100
     $smi = Get-NvidiaSmi; $amostrasGpu = 0; $gpuMaxima = 0; $gpuTermica = 0
     $consultaGpu = 0
@@ -1418,29 +1238,34 @@ function Start-SessaoJogo([string]$Exe) {
     )
 
     try {
-        # 1. O jogo: prioridade alta e sem economia de energia
+        # 1. O jogo: sem economia de energia; prioridade Alta só se o técnico escolheu
         foreach ($p in $jogo) {
-            try { $p.PriorityClass = 'High'; Write-Log "  + $Exe (PID $($p.Id)): prioridade de CPU Alta" 'OK' }
-            catch { Write-Log '  ! Não foi possível mudar a prioridade do jogo (o anti-cheat pode bloquear isso)' 'AVISO' }
+            if ($PrioridadeAlta) {
+                try {
+                    $prioridades[$p.Id] = @{ Nome = $p.ProcessName; Prioridade = [string]$p.PriorityClass }
+                    $p.PriorityClass = 'High'
+                    Write-Log "  + $Exe (PID $($p.Id)): prioridade de CPU Alta (opcional)" 'OK'
+                } catch {
+                    $prioridades.Remove($p.Id)
+                    Write-Log '  ! Não foi possível mudar a prioridade do jogo (o anti-cheat pode bloquear isso)' 'AVISO'
+                }
+            }
             try { if ([KitSessao]::SemLimiteEnergia($p.Handle)) { Write-Log '  + Economia de energia do Windows desligada para o jogo' 'OK' } } catch { }
         }
 
-        # 2. Programas em segundo plano: prioridade baixa e, com pouca RAM, memória liberada
-        $liberadoMB = 0
+        # 2. Programas em segundo plano: prioridade baixa (a memória deles não é mexida)
+        $baixados = 0
+        $nomesBaixados = @()
         foreach ($p in @(Get-Process -Name $Script:AppsSegundoPlano -ErrorAction SilentlyContinue)) {
             try {
                 $prioridades[$p.Id] = @{ Nome = $p.ProcessName; Prioridade = [string]$p.PriorityClass }
                 $p.PriorityClass = 'BelowNormal'
-                if ($liberarRam) {
-                    $antes = $p.WorkingSet64
-                    if ([KitSessao]::EsvaziarMemoria($p.Handle)) { $p.Refresh(); $liberadoMB += ($antes - $p.WorkingSet64) / 1MB }
-                }
+                $baixados++; $nomesBaixados += $p.ProcessName
             } catch { $prioridades.Remove($p.Id) }
         }
-        if ($prioridades.Count) {
-            $nomes = ($prioridades.Values | ForEach-Object { $_.Nome } | Sort-Object -Unique) -join ', '
-            Write-Log "  + Prioridade baixa para $($prioridades.Count) processo(s): $nomes" 'OK'
-            if ($liberarRam -and $liberadoMB -gt 0) { Write-Log ('  + {0:N0} MB de RAM liberados desses programas' -f $liberadoMB) 'OK' }
+        if ($baixados) {
+            $nomes = ($nomesBaixados | Sort-Object -Unique) -join ', '
+            Write-Log "  + Prioridade baixa para $baixados processo(s): $nomes" 'OK'
         }
 
         # 3. Serviços que baixam/instalam coisas em segundo plano
@@ -1452,7 +1277,6 @@ function Start-SessaoJogo([string]$Exe) {
         }
         ConvertTo-Json -InputObject $estado | Set-Content -Path $Script:SessaoFile -Encoding UTF8
         if ($estado.Servicos.Count) { Write-Log "  + Pausados até o fim da sessão: $($estado.Servicos -join ', ')" 'OK' }
-        if ($liberarRam) { Write-Log "  + Memória em espera será liberada quando a RAM livre ficar abaixo de $limiarLivreMB MB" 'OK' }
 
         Write-Host ''
         Write-Host 'SESSÃO ATIVA. Pode jogar; esta janela pode ficar minimizada.' -ForegroundColor Green
@@ -1470,11 +1294,6 @@ function Start-SessaoJogo([string]$Exe) {
                 $livreMB = [int]($mem.FreeAndZeroPageListBytes / 1MB)
                 $esperaMB = [int](($mem.StandbyCacheNormalPriorityBytes + $mem.StandbyCacheReserveBytes + $mem.StandbyCacheCoreBytes) / 1MB)
                 if ($livreMB -lt $livreMinimoMB) { $livreMinimoMB = $livreMB }
-                if ($liberarRam -and $livreMB -lt $limiarLivreMB -and $esperaMB -gt 1024 -and
-                    ((Get-Date) - $ultimaLimpeza).TotalSeconds -ge 15) {
-                    if ([KitSessao]::LimparMemoriaEspera() -eq 0) { $limpezas++ }
-                    $ultimaLimpeza = Get-Date
-                }
             }
 
             # CPU limitada por temperatura ou energia (100% = sem limite)
@@ -1513,8 +1332,8 @@ function Start-SessaoJogo([string]$Exe) {
                 }
             }
 
-            Write-Host ("`r  {0:hh\:mm\:ss}  RAM livre: {1,6} MB   em espera: {2,6} MB   limpezas: {3}    " -f `
-                ((Get-Date) - $inicio), $livreMB, $esperaMB, $limpezas) -NoNewline
+            Write-Host ("`r  {0:hh\:mm\:ss}  RAM livre: {1,6} MB   em espera (cache): {2,6} MB    " -f `
+                ((Get-Date) - $inicio), $livreMB, $esperaMB) -NoNewline
             $volta++
             Start-Sleep -Seconds 2
         }
@@ -1526,9 +1345,9 @@ function Start-SessaoJogo([string]$Exe) {
 
     # Relatório
     Write-Log ("[Sessão de jogo] Fim: {0}, duração {1:hh\:mm\:ss}" -f $motivo, ((Get-Date) - $inicio)) 'TITULO'
-    if ($liberarRam) {
-        $textoLivre = if ($livreMinimoMB -lt [int]::MaxValue) { ", RAM livre mínima: $livreMinimoMB MB" } else { '' }
-        Write-Log "  Memória em espera liberada $limpezas vez(es)$textoLivre"
+    if ($livreMinimoMB -lt [int]::MaxValue) {
+        # Medição real: memória livre (sem contar o cache em espera, que o Windows usa e libera sozinho)
+        Write-Log "  RAM livre mínima durante a sessão: $livreMinimoMB MB"
     }
     if ($amostrasCpu -gt 0) {
         $pct = [math]::Round(100 * $cpuLimitada / $amostrasCpu)
@@ -1562,18 +1381,22 @@ function Invoke-SessaoJogo {
         if (-not (Confirm-Acao 'Iniciar uma sessão manual mesmo assim?' $false)) { return }
     }
     Write-Host 'Enquanto o jogo estiver aberto:' -ForegroundColor Cyan
-    Write-Host '  - o jogo recebe prioridade alta de CPU e o Windows não economiza energia nele;'
+    Write-Host '  - o Windows não economiza energia no jogo (EcoQoS desligado para ele);'
     Write-Host '  - launchers, navegadores e sincronização de nuvem ficam com prioridade baixa;'
     Write-Host '  - Windows Update e Otimização de Entrega ficam pausados (e a indexação, se o Windows estiver em HD);'
-    Write-Host '  - com até 16 GB de RAM, a memória em espera é liberada quando a RAM livre acaba (menos travadas);'
-    Write-Host '  - no fim, mostra se a CPU ou a GPU esquentou e perdeu velocidade.'
+    Write-Host '  - no fim, mostra a RAM livre mínima e se a CPU ou a GPU esquentou e perdeu velocidade.'
     Write-Host 'Tudo volta ao normal quando o jogo fecha. Nada fica alterado.' -ForegroundColor Green
     Write-Host ''
     Write-Host 'Se o jogo ainda não estiver aberto, digite o nome do .exe: a sessão espera ele abrir.' -ForegroundColor Gray
     $exe = Select-ProcessoJogo
     if (-not $exe) { return }
+    Write-Host ''
+    Write-Host 'Prioridade Alta de CPU para o jogo (opcional): o ganho costuma ser pequeno e alguns anti-cheats' -ForegroundColor Yellow
+    Write-Host '(ex.: Vanguard, FACEIT, EasyAntiCheat) bloqueiam ou podem estranhar a mudança. Tempo Real nunca é usado.' -ForegroundColor Yellow
+    $alta = Confirm-Acao 'Usar prioridade Alta para o jogo nesta sessão?' $false
     $argumentos = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-SessaoJogo', "`"$exe`"")
     if ($Simular) { $argumentos += '-Simular' }
+    if ($alta) { $argumentos += '-PrioridadeAlta' }
     Start-Process -FilePath powershell.exe -ArgumentList $argumentos
     Write-Log "Sessão de jogo aberta em outra janela para $exe." 'OK'
     Write-Host 'Para mostrar o ganho ao cliente: meça com [2] sem a sessão e depois com ela ativa (mesma cena).' -ForegroundColor Gray
@@ -1602,6 +1425,7 @@ function Start-MonitorJogos {
     if ((Test-Path $Script:LogFile) -and (Get-Item $Script:LogFile).Length -gt 2MB) {
         Move-Item -Path $Script:LogFile -Destination "$($Script:LogFile).old" -Force
     }
+    Set-ArquivoLog $Script:LogFile
     Write-Log "[Modo automático] Iniciado (PID $PID)" 'TITULO'
 
     # Programas que ficam nas pastas de jogos mas não são o jogo
@@ -1662,6 +1486,11 @@ function Install-ModoAutomatico {
         # A tarefa usa uma cópia do script no PC: o kit pode estar num pendrive que vai embora
         if ($PSCommandPath -ne $Script:ScriptInstalado) {
             Copy-Item -LiteralPath $PSCommandPath -Destination $Script:ScriptInstalado -Force -ErrorAction Stop
+            # O script instalado precisa do módulo comum ao lado dele
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'KitComum.psm1') -Destination $Script:DataDir -Force -ErrorAction Stop
+        }
+        if (-not (Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado })) {
+            throw 'sem backup, a tarefa agendada não foi criada'
         }
         if (Get-TarefaAutomatica) { Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue }
         $acao = New-ScheduledTaskAction -Execute 'powershell.exe' `
@@ -1672,8 +1501,6 @@ function Install-ModoAutomatico {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $Script:NomeTarefa -Action $acao -Trigger $gatilho -Principal $conta -Settings $config `
             -Description 'Kit de Manutenção: ativa o Modo Sessão de Jogo sozinho quando um jogo abre.' -Force -ErrorAction Stop | Out-Null
-        Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado }
-        Save-Backup
         Start-ScheduledTask -TaskName $Script:NomeTarefa
         Write-Log '  + Modo automático ativado: a sessão de jogo começa sozinha quando um jogo abre, também depois de reiniciar.' 'OK'
     } catch {
@@ -1687,7 +1514,10 @@ function Remove-ModoAutomatico {
         Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $Script:NomeTarefa -Confirm:$false -ErrorAction SilentlyContinue
     }
-    if ($PSCommandPath -ne $Script:ScriptInstalado) { Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue }
+    if ($PSCommandPath -ne $Script:ScriptInstalado) {
+        Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $Script:DataDir 'KitComum.psm1') -Force -ErrorAction SilentlyContinue
+    }
     Start-Sleep -Seconds 1
     Restore-SessaoPendente   # se a tarefa foi parada no meio de uma sessão, religa os serviços
     Write-Log '  + Modo automático desativado' 'OK'
@@ -1786,7 +1616,7 @@ function Set-PrioridadeJogo {
         default { $valor = 6 }
     }
     Set-Reg $chave 'CpuPriorityClass' $valor
-    Save-Backup
+    $null = Save-Backup
     Write-Log "  + $exe vai abrir sempre com prioridade $($nomes[$valor])" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se o jogo não abrir (raro, por anti-cheat), use [R] Restaurar.' -ForegroundColor Gray
 }
@@ -1808,7 +1638,7 @@ function Set-ModoMsi {
             Write-Host '    Se a tela ficar preta ou o Windows travar ao reiniciar, entre no Modo de Segurança e use [R] Restaurar.' -ForegroundColor Gray
         }
     }
-    Save-Backup
+    $null = Save-Backup
 }
 
 function Set-PrioridadePrimeiroPlano {
@@ -1825,7 +1655,7 @@ function Set-PrioridadePrimeiroPlano {
     Write-Host '0x26 = fatias de tempo curtas e reforço máximo de prioridade para a janela ativa (o jogo).'
     if (Confirm-Acao 'Aplicar 0x26?' ($atual -eq 0x18)) {
         Set-Reg $chave 'Win32PrioritySeparation' 0x26
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Win32PrioritySeparation = 0x26' 'OK'
     }
 }
@@ -1842,7 +1672,7 @@ function Set-TimerGlobal {
     if ((Get-Reg $chave 'GlobalTimerResolutionRequests') -eq 1) { Write-Log '  - Já está ativado.'; return }
     if (Confirm-Acao 'Ativar?' $false) {
         Set-Reg $chave 'GlobalTimerResolutionRequests' 1
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Resolução de timer global ativada (vale após reiniciar)' 'OK'
     }
 }
@@ -1856,60 +1686,185 @@ function Set-SemPowerThrottling {
     if ((Get-Reg $chave 'PowerThrottlingOff') -eq 1) { Write-Log '  - Já está desligado.'; return }
     if (Confirm-Acao 'Desligar o Power Throttling para todo o sistema?' $false) {
         Set-Reg $chave 'PowerThrottlingOff' 1
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Power Throttling desligado (vale após reiniciar)' 'OK'
     }
 }
 
-function Add-ExclusaoDefender {
-    Write-Log '[Avançado] Exclusão do Defender para as pastas de jogos' 'TITULO'
-    try { $mp = Get-MpComputerStatus -ErrorAction Stop }
-    catch { Write-Log '  - O Microsoft Defender não está em uso (outro antivírus?). Faça a exclusão no antivírus do cliente.' 'AVISO'; return }
-    if (-not $mp.RealTimeProtectionEnabled) { Write-Log '  - A proteção em tempo real do Defender está desligada.'; return }
+# Agendamento de GPU por hardware (HAGS). Neutro: o kit não liga nem desliga sozinho.
+# O suporte é lido do DxDiag ("Hardware Scheduling: DriverSupportState:... Enabled:...").
+function Get-SuporteHags {
+    $arquivo = Join-Path $env:TEMP ('kit-dxdiag-{0}.txt' -f $PID)
+    try {
+        Remove-Item $arquivo -Force -ErrorAction SilentlyContinue
+        Start-Process -FilePath dxdiag.exe -ArgumentList '/whql:off', '/t', "`"$arquivo`"" -WindowStyle Hidden -Wait -ErrorAction Stop
+        for ($i = 0; $i -lt 60 -and -not (Test-Path $arquivo); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path $arquivo)) { return 'Desconhecido' }
+        $estados = @([regex]::Matches((Get-Content $arquivo -Raw), 'DriverSupportState:\s*(\w+)') | ForEach-Object { $_.Groups[1].Value })
+        if ($estados.Count -eq 0) { return 'Desconhecido' }
+        if (@($estados | Where-Object { $_ -notmatch 'NotSupported|AlwaysOff' }).Count -gt 0) { return 'Suportado' }
+        return 'NaoSuportado'
+    } catch {
+        return 'Desconhecido'
+    } finally {
+        Remove-Item $arquivo -Force -ErrorAction SilentlyContinue
+    }
+}
 
-    Write-Host 'O Defender verifica cada arquivo que o jogo carrega. Excluir a pasta de jogos pode reduzir o tempo de'
-    Write-Host 'carregamento e as travadas ao carregar o mapa.'
-    Write-Host 'ATENÇÃO: os arquivos dessas pastas deixam de ser verificados. Use só em pastas de lojas oficiais (Steam, Epic etc.).' -ForegroundColor Yellow
-    $exclusoes = @((Get-MpPreference).ExclusionPath)
-    $pastas = @(Get-PastasJogos | Where-Object { $exclusoes -notcontains $_ })
-    if ($pastas.Count -eq 0) { Write-Log '  - Nenhuma pasta de jogos sem exclusão foi encontrada.'; return }
-    for ($i = 0; $i -lt $pastas.Count; $i++) { Write-Host ('  [{0}] {1}' -f ($i + 1), $pastas[$i]) }
-    $r = (Read-Host 'Números das pastas (ex.: 1,3), T para todas, ENTER para nenhuma').Trim().ToUpper()
-    if (-not $r) { return }
-    $escolhidas = if ($r -eq 'T') { $pastas } else {
-        @($r -split '[,; ]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $pastas.Count } |
-            ForEach-Object { $pastas[[int]$_ - 1] } | Select-Object -Unique)
+function Set-AgendamentoGpu {
+    Write-Log '[Avançado] Agendamento de GPU acelerado por hardware (HAGS)' 'TITULO'
+    $build = [int](Get-CimInstance Win32_OperatingSystem).BuildNumber
+    if ($build -lt 19041) { Write-Log '  - Exige Windows 10 2004 ou mais novo. Nada a fazer.'; return }
+    $chave = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+    $atual = Get-Reg $chave 'HwSchMode'
+    $textoAtual = switch ($atual) { 2 { 'ligado' } 1 { 'desligado' } default { 'padrão do driver' } }
+    Write-Host "Estado atual: $textoAtual"
+    Write-Host 'O HAGS pode melhorar, piorar ou não mudar o FPS: depende da placa, do driver e do jogo.'
+    Write-Host 'Também é exigido pelo DLSS 3 (geração de quadros). Meça com a opção [2] antes e depois.' -ForegroundColor Yellow
+    Write-Host 'Verificando o suporte do driver (pode levar até 30 s)...' -ForegroundColor Gray
+    $suporte = Get-SuporteHags
+    switch ($suporte) {
+        'Suportado'    { Write-Log '  - O driver de vídeo suporta HAGS.' }
+        'NaoSuportado' { Write-Log '  - O driver/placa de vídeo NÃO suporta HAGS.' 'AVISO' }
+        default        { Write-Log '  - Não foi possível confirmar o suporte (o Windows ignora o ajuste se não houver).' 'AVISO' }
     }
-    foreach ($p in $escolhidas) {
-        if ($Simular) { Write-Log "  [simulação] exclusão do Defender: $p"; continue }
-        try {
-            Add-MpPreference -ExclusionPath $p -ErrorAction Stop
-            Add-Backup @{ Kind = 'DefenderExclusion'; Path = $p; Name = 'ExclusionPath'; Value = $p }
-            Write-Log "  + Exclusão adicionada: $p" 'OK'
-        } catch { Write-Log "  ! $p : $($_.Exception.Message)" 'AVISO' }
+    if ($atual -eq 2) {
+        if (Confirm-Acao 'Desligar o HAGS? (exige reiniciar)' $false) {
+            Set-Reg $chave 'HwSchMode' 1
+            $null = Save-Backup
+            Write-Log '  + HAGS desligado (vale após reiniciar)' 'OK'
+        }
+    } else {
+        if ($suporte -eq 'NaoSuportado') { return }
+        if (Confirm-Acao 'Ligar o HAGS? (exige reiniciar)' $false) {
+            Set-Reg $chave 'HwSchMode' 2
+            $null = Save-Backup
+            Write-Log '  + HAGS ligado (vale após reiniciar). Meça o FPS de novo para confirmar o efeito.' 'OK'
+        }
     }
-    Save-Backup
+}
+
+# ---------------------------------------------------------------------------
+# Perfil multimídia (MMCSS) — EXPERIMENTAL, desligado por padrão
+# ---------------------------------------------------------------------------
+$Script:ChaveMultimidia = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+
+# Ajustes que versões anteriores do kit gravavam sem perguntar e que foram retirados.
+# ValorKit = o que o kit gravava; Padrao = valor de fábrica do Windows 10/11.
+function Get-AjustesAntigosKit {
+    $mm = $Script:ChaveMultimidia
+    $ramKB = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1KB)
+    @(
+        [pscustomobject]@{ Path = $mm; Name = 'SystemResponsiveness'; ValorKit = 10; Padrao = 20; Type = 'DWord'; Descricao = 'Reserva de CPU do agendador multimídia' }
+        [pscustomobject]@{ Path = $mm; Name = 'NetworkThrottlingIndex'; ValorKit = -1; Padrao = 10; Type = 'DWord'; Descricao = 'Limite de rede durante reprodução de mídia' }
+        [pscustomobject]@{ Path = "$mm\Tasks\Games"; Name = 'Priority'; ValorKit = 6; Padrao = 2; Type = 'DWord'; Descricao = 'MMCSS Games: prioridade' }
+        [pscustomobject]@{ Path = "$mm\Tasks\Games"; Name = 'Scheduling Category'; ValorKit = 'High'; Padrao = 'Medium'; Type = 'String'; Descricao = 'MMCSS Games: categoria' }
+        [pscustomobject]@{ Path = "$mm\Tasks\Games"; Name = 'SFIO Priority'; ValorKit = 'High'; Padrao = 'Normal'; Type = 'String'; Descricao = 'MMCSS Games: prioridade de disco' }
+        [pscustomobject]@{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control'; Name = 'SvcHostSplitThresholdInKB'; ValorKit = $ramKB; Padrao = 3670016; Type = 'DWord'; Descricao = 'Agrupamento de serviços (svchost)' }
+    )
+}
+
+# Itens que o técnico ativou de propósito no Avançado (não são revertidos pela revisão)
+function Get-AjustesExperimentaisAtivos {
+    if (-not (Test-Path $Script:ExperimentaisFile)) { return @() }
+    try { @(Read-ListaJson $Script:ExperimentaisFile) } catch { @() }
+}
+
+function Save-AjustesExperimentaisAtivos([string[]]$Nomes) {
+    if ($Simular) { return }
+    if (@($Nomes).Count -eq 0) { Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue; return }
+    ConvertTo-Json -InputObject @($Nomes | Sort-Object -Unique) | Set-Content -Path $Script:ExperimentaisFile -Encoding UTF8
+}
+
+# Se o PC ainda estiver com o valor que versões anteriores do kit gravavam, oferece
+# voltar ao original (do backup, ou o padrão do Windows).
+function Invoke-RevisaoAjustesAntigos {
+    $experimentais = @(Get-AjustesExperimentaisAtivos)
+    $pendentes = @(Get-AjustesAntigosKit | Where-Object {
+        $atual = Get-ValorRegistroBruto $_.Path $_.Name
+        $null -ne $atual -and "$atual" -eq "$($_.ValorKit)" -and $experimentais -notcontains $_.Name
+    })
+    if ($pendentes.Count -eq 0) {
+        Write-Log '  - Agendador multimídia (MMCSS) no padrão do Windows'
+        return
+    }
+    Write-Log '  Ajustes de versões anteriores do kit, retirados por não terem ganho comprovado:' 'AVISO'
+    foreach ($p in $pendentes) {
+        $original = Get-EntradaBackup 'Registry' $p.Path $p.Name
+        if ($original -and -not $original.Existed) { $original = $null }
+        $p | Add-Member -NotePropertyName Destino -NotePropertyValue $(if ($original) { $original.Value } else { $p.Padrao }) -Force
+        Write-Log ('    - {0} ({1}): {2} -> {3}' -f $p.Descricao, $p.Name, $p.ValorKit, $p.Destino)
+    }
+    if (Confirm-Acao 'Voltar esses itens ao valor original do Windows?' $true) {
+        foreach ($p in $pendentes) { Set-Reg $p.Path $p.Name $p.Destino $p.Type }
+        Write-Log '  + Valores originais do Windows restaurados (vale após reiniciar)' 'OK'
+    }
+}
+
+function Set-PerfilMultimidia {
+    Write-Log '[Avançado] Perfil multimídia para jogos (MMCSS) - EXPERIMENTAL' 'TITULO'
+    $mm = $Script:ChaveMultimidia
+    $games = "$mm\Tasks\Games"
+    $itens = @('SystemResponsiveness', 'NetworkThrottlingIndex', 'GPU Priority', 'Priority', 'Scheduling Category', 'SFIO Priority')
+    Write-Host 'Valores atuais:'
+    Write-Host ('  SystemResponsiveness   = {0}  (padrão 20)' -f (Get-ValorRegistroBruto $mm 'SystemResponsiveness'))
+    Write-Host ('  NetworkThrottlingIndex = {0}  (padrão 10; -1 = sem limite)' -f (Get-ValorRegistroBruto $mm 'NetworkThrottlingIndex'))
+    Write-Host ('  Games: Priority {0} (padrão 2), Scheduling {1} (padrão Medium), SFIO {2} (padrão Normal)' -f `
+        (Get-ValorRegistroBruto $games 'Priority'), (Get-ValorRegistroBruto $games 'Scheduling Category'), (Get-ValorRegistroBruto $games 'SFIO Priority'))
+    Write-Host ''
+    Write-Host 'Só tem efeito em jogos que se registram no agendador multimídia do Windows (poucos fazem isso).' -ForegroundColor Yellow
+    Write-Host 'Não há ganho de FPS comprovado. Use apenas para TESTE, medindo com a opção [2] antes e depois.' -ForegroundColor Yellow
+    Write-Host 'NetworkThrottlingIndex sem limite pode aumentar o uso de CPU com áudio/vídeo tocando.' -ForegroundColor Yellow
+
+    $ativos = @(Get-AjustesExperimentaisAtivos)
+    if ($ativos -contains 'SystemResponsiveness') {
+        if (Confirm-Acao 'O perfil experimental está ativo. Voltar ao padrão do Windows?' $false) {
+            # Volta ao valor do backup (original do cliente) ou ao padrão de fábrica
+            foreach ($p in @(Get-AjustesAntigosKit | Where-Object { $itens -contains $_.Name })) {
+                $original = Get-EntradaBackup 'Registry' $p.Path $p.Name
+                if ($original -and -not $original.Existed) { $original = $null }
+                $destino = if ($original) { $original.Value } else { $p.Padrao }
+                Set-Reg $p.Path $p.Name $destino $p.Type
+            }
+            Save-AjustesExperimentaisAtivos @($ativos | Where-Object { $itens -notcontains $_ })
+            $null = Save-Backup
+            Write-Log '  + Agendador multimídia de volta ao padrão (vale após reiniciar)' 'OK'
+        }
+        return
+    }
+    if (Confirm-Acao 'Aplicar o perfil EXPERIMENTAL (pode ser desfeito aqui ou no [R])?' $false) {
+        Set-Reg $mm 'SystemResponsiveness' 10
+        Set-Reg $mm 'NetworkThrottlingIndex' 0xffffffff
+        Set-Reg $games 'GPU Priority' 8
+        Set-Reg $games 'Priority' 6
+        Set-Reg $games 'Scheduling Category' 'High' 'String'
+        Set-Reg $games 'SFIO Priority' 'High' 'String'
+        Save-AjustesExperimentaisAtivos @($ativos + $itens)
+        $null = Save-Backup
+        Write-Log '  + Perfil multimídia experimental aplicado (vale após reiniciar). Meça o FPS para comparar.' 'OK'
+    }
 }
 
 function Show-MenuAvancado {
     do {
         Write-Host ''
-        Write-Host '  AVANÇADO: ganhos pequenos (0 a 3%); todos entram no [R] Restaurar' -ForegroundColor Yellow
-        Write-Host '  [1] Integridade de Memória (VBS/HVCI)'
-        Write-Host '  [2] Modo MSI da placa de vídeo'
-        Write-Host '  [3] Prioridade para o programa em primeiro plano (Win32PrioritySeparation)'
-        Write-Host '  [4] Resolução de timer global (Windows 11)'
-        Write-Host '  [5] Desligar o Power Throttling'
-        Write-Host '  [6] Exclusão do Defender para as pastas de jogos'
+        Write-Host '  AVANÇADO: ganhos pequenos ou dependentes do hardware; meça antes e depois.' -ForegroundColor Yellow
+        Write-Host '  Nada é aplicado sem confirmação e tudo entra no [R] Restaurar.' -ForegroundColor Yellow
+        Write-Host '  [1] Modo MSI da placa de vídeo'
+        Write-Host '  [2] Prioridade para o programa em primeiro plano (Win32PrioritySeparation)'
+        Write-Host '  [3] Resolução de timer global (Windows 11)'
+        Write-Host '  [4] Desligar o Power Throttling'
+        Write-Host '  [5] Agendamento de GPU por hardware (HAGS): ligar/desligar'
+        Write-Host '  [6] Perfil multimídia para jogos (MMCSS) - EXPERIMENTAL'
         Write-Host '  [0] Voltar'
         $o = (Read-Host 'Opção').Trim()
         switch ($o) {
-            '1' { Set-IntegridadeMemoria }
-            '2' { Set-ModoMsi }
-            '3' { Set-PrioridadePrimeiroPlano }
-            '4' { Set-TimerGlobal }
-            '5' { Set-SemPowerThrottling }
-            '6' { Add-ExclusaoDefender }
+            '1' { Set-ModoMsi }
+            '2' { Set-PrioridadePrimeiroPlano }
+            '3' { Set-TimerGlobal }
+            '4' { Set-SemPowerThrottling }
+            '5' { Set-AgendamentoGpu }
+            '6' { Set-PerfilMultimidia }
             '0' { }
             default { Write-Host 'Opção inválida.' -ForegroundColor Red }
         }
@@ -1927,18 +1882,7 @@ function Invoke-Restaurar {
     foreach ($e in $entradas) {
         try {
             switch ($e.Kind) {
-                'Registry' {
-                    if ($e.Existed) {
-                        if (-not (Test-Path $e.Path)) { New-Item -Path $e.Path -Force | Out-Null }
-                        $valor = if ($e.Type -eq 'DWord') { [int]$e.Value } else { [string]$e.Value }
-                        New-ItemProperty -Path $e.Path -Name $e.Name -Value $valor -PropertyType $e.Type -Force | Out-Null
-                    } else {
-                        Remove-ItemProperty -Path $e.Path -Name $e.Name -ErrorAction SilentlyContinue
-                    }
-                }
-                'RegKeyCriada' {
-                    if ((Test-Path $e.Path) -and (Test-ChaveVazia $e.Path)) { Remove-Item -Path $e.Path -Recurse -Force }
-                }
+                { $_ -in 'Registry', 'RegKeyCriada' } { [void](Restore-EntradaRegistro $e) }
                 'PowerPlan' { & powercfg.exe /setactive $e.Value }
                 'MMAgent' {
                     if ($e.Value) { Enable-MMAgent -MemoryCompression -ErrorAction Stop }
@@ -1955,8 +1899,9 @@ function Invoke-Restaurar {
             Write-Log "  ! $($e.Path)\$($e.Name): $($_.Exception.Message)" 'AVISO'
         }
     }
-    Move-Item -Path $Script:BackupFile -Destination (Join-Path $Script:DataDir ('backup-jogos-restaurado-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))) -Force
-    $Script:Backup.Clear(); $Script:BackupChaves.Clear()
+    # Os ajustes experimentais voltaram ao original junto com o backup
+    Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
+    Move-BackupParaHistorico 'backup-jogos-restaurado'
     Write-Log "Restaurado ($($entradas.Count) itens). Reinicie o computador." 'OK'
 }
 
@@ -1971,7 +1916,7 @@ if ($Monitor) {
 }
 
 if ($SessaoJogo) {
-    Start-SessaoJogo $SessaoJogo
+    Start-SessaoJogo $SessaoJogo $PrioridadeAlta.IsPresent
     Write-Host ''
     Write-Host "Log: $Script:LogFile" -ForegroundColor DarkGray
     Read-Host 'Pressione ENTER para fechar' | Out-Null
@@ -2002,7 +1947,7 @@ do {
     Write-Host '  [5] Prioridade de CPU permanente para um jogo'
     Write-Host '  [6] Forçar um jogo a usar a placa de vídeo dedicada'
     Write-Host '  [7] Ver histórico de FPS (antes x depois)'
-    Write-Host '  [8] Avançado (VBS, modo MSI, timer, Defender...)'
+    Write-Host '  [8] Avançado (modo MSI, timer, HAGS, MMCSS...)'
     $textoAuto = if (Get-TarefaAutomatica) { 'ativado' } else { 'desativado' }
     Write-Host "  [9] Modo automático da sessão de jogo ($textoAuto)"
     Write-Host '  [R] Restaurar configurações originais' -ForegroundColor Yellow
