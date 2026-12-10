@@ -365,6 +365,30 @@ Describe 'Conformidade: medição antes e depois (E5)' -Tag 'Conformidade' {
     }
 }
 
+Describe 'Conformidade: detecção de hardware (E6)' -Tag 'Conformidade' {
+    It 'a detecção de hardware só lê o sistema (nenhuma escrita na seção E6 do módulo)' {
+        $codigo = Get-CodigoSemComentarios 'KitComum.psm1'
+        $inicio = $codigo.IndexOf('$Script:CodigoCpu')
+        $fim = $codigo.IndexOf('Export-ModuleMember')
+        $inicio | Should -BeGreaterThan 0
+        $secao = $codigo.Substring($inicio, $fim - $inicio)
+        $secao | Should -Not -Match '(?i)\b(Set-Reg|Set-ItemProperty|New-ItemProperty|Remove-Item|Remove-ItemProperty|New-Item|Set-Service|Stop-Service|Set-Content|Write-ArquivoSeguro)\b|powercfg|bcdedit'
+    }
+    It 'o MPO (OverlayTestMode) nunca é alterado pelo kit nem está no catálogo' {
+        @(Get-GravacoesRegistro 'OverlayTestMode') | Should -BeNullOrEmpty
+        Find-CodigoProibido 'OverlayTestMode' | Where-Object { $_ -notlike 'KitComum.psm1*' } | Should -BeNullOrEmpty
+        Get-Content (Join-Path (Get-RaizKit) 'Catalogo-Ajustes.json') -Raw | Should -Not -Match 'OverlayTestMode'
+    }
+    It 'nenhum script força afinidade de CPU' {
+        Find-CodigoProibido '(?i)ProcessorAffinity\s*=|SetProcessAffinityMask|/affinity' | Should -BeNullOrEmpty
+    }
+    It 'o hardware detectado está nos menus dos dois otimizadores' {
+        foreach ($nome in 'Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1') {
+            @(Get-ChamadasComando $nome 'Show-PerfilHardware').Count | Should -BeGreaterThan 0 -Because $nome
+        }
+    }
+}
+
 Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
     It 'C9: a pergunta da prioridade Alta tem resposta padrão Não' {
         $perguntas = @(Get-ChamadasComando 'Otimizar-Jogos.ps1' 'Confirm-Acao' | Where-Object { $_.Extent.Text -match 'prioridade Alta' })
