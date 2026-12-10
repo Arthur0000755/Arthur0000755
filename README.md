@@ -75,7 +75,7 @@ Passo a passo no `Otimizar-Jogos.ps1`:
    - Disco e Windows: jogos instalados em HD mecânico, memória virtual desativada e Windows priorizando "serviços em segundo plano".
 2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
    - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
-3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, prioridade de CPU/GPU para jogos, agendamento de GPU por hardware, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e o **perfil de memória pela RAM** (veja abaixo).
+3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e a **verificação da memória** (veja abaixo). O agendador multimídia (MMCSS) e o HAGS ficam como estão; os dois são opcionais no [8] Avançado.
 4. **[9] Modo automático**: ativa a sessão de jogo sozinha sempre que um jogo abrir (veja abaixo).
 5. Reiniciar.
 6. **[2] Medir FPS (depois)**, com o jogo rodando na sessão: o script mostra a diferença em % em relação ao "antes".
@@ -86,13 +86,16 @@ Para comparar de forma justa, use a mesma cena, resolução e configuração gr�
 
 Ele abre numa janela separada, então o menu continua livre para medir o FPS ao mesmo tempo. Enquanto o jogo está aberto, a sessão:
 
-- dá prioridade Alta de CPU ao jogo e impede o Windows de economizar energia nele;
-- baixa a prioridade de launchers (Epic, EA, Ubisoft, Battle.net, Steam), navegadores, OneDrive/Google Drive e Teams. Com até 16 GB de RAM, também tira esses programas da memória;
-- pausa o Windows Update, o BITS e a Otimização de Entrega. Se o Windows estiver em HD, pausa também a indexação. Se uma atualização estiver sendo instalada, o Windows Update não é pausado;
-- com até 16 GB de RAM, **libera a memória em espera** quando a RAM livre acaba (o mesmo que o ISLC faz). Isso reduz as travadas em jogos que enchem a RAM;
+- impede o Windows de economizar energia no jogo (EcoQoS desligado só para ele);
+- **prioridade Alta de CPU para o jogo é opcional** e vem desligada: a sessão pergunta (padrão Não), porque o ganho costuma ser pequeno e alguns anti-cheats não aceitam. Tempo Real nunca é usado. O modo automático não usa prioridade Alta;
+- baixa a prioridade de launchers (Epic, EA, Ubisoft, Battle.net, Steam), navegadores, OneDrive/Google Drive e Teams. A memória desses programas não é mexida;
+- pausa o Windows Update, o BITS e a Otimização de Entrega. Se o Windows estiver em HD, pausa também a indexação. Se uma atualização estiver sendo instalada, o Windows Update não é pausado. Tudo é retomado no fim;
+- mostra a RAM livre e o cache em espera durante o jogo, e no fim a **RAM livre mínima** (medição real);
 - mede a temperatura e mostra no fim se a **CPU ou a GPU perdeu velocidade por esquentar**. A GPU só é medida em placas NVIDIA.
 
-Quando o jogo fecha, tudo volta ao normal sozinho, e nada fica alterado. Se a janela for fechada no X, os serviços pausados voltam na próxima vez que o script abrir. Para iniciar direto: `.\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe`.
+A sessão **não limpa a memória em espera nem esvazia a memória de outros programas**: a memória em espera é o cache do Windows, e limpá-la faz o sistema ler de novo do disco o que já estava pronto.
+
+Quando o jogo fecha, tudo volta ao normal sozinho, e nada fica alterado. Se a janela for fechada no X, os serviços pausados voltam na próxima vez que o script abrir. Para iniciar direto: `.\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe` (com `-PrioridadeAlta` para usar prioridade Alta).
 
 ### Modo automático [9]
 
@@ -101,22 +104,32 @@ Instala uma tarefa agendada, **"KitManutencao - Sessao de Jogo"**, que roda esco
 - **Jogos reconhecidos sozinhos:** os instalados pela Steam, Epic, Xbox, EA, Ubisoft, Riot e GOG, e os das pastas `Games`/`Jogos` de qualquer disco. Um programa só conta como jogo quando passa de 300 MB de RAM. Launchers, instaladores, anti-cheat e programas de erro são ignorados.
 - **Jogo em outra pasta:** cadastre pela opção [9] > [2].
 - **Cópia no PC:** o script é copiado para `C:\ProgramData\OtimizadorWindows`, então o pendrive pode ir embora.
-- **Relatório:** a duração, as limpezas de RAM e a temperatura de cada sessão ficam em `C:\ProgramData\OtimizadorWindows\sessao-automatica.txt`. Também dá para ver pela opção [9] > [4].
+- **Relatório:** a duração, a RAM livre mínima e a temperatura de cada sessão ficam em `C:\ProgramData\OtimizadorWindows\sessao-automatica.txt`. Também dá para ver pela opção [9] > [4].
 - **Quanto pesa:** confere os processos a cada 5 segundos e quase não usa CPU.
 - **Como remover:** pela opção [9] > [5] ou pelo **[R] Restaurar**.
 
-### Perfil de memória pela RAM
+### Verificação da memória
 
-A opção [3] detecta a RAM instalada e ajusta:
+A opção [3] confere a memória sem desligar nenhum mecanismo do Windows:
 
-| RAM | Ajuste |
-|---|---|
-| Até 8 GB | Compressão de memória ligada, para usar menos o disco. Se o SysMain estiver desativado, ele é religado, porque a compressão depende dele |
-| 12 a 24 GB | Compressão de memória ligada (padrão do Windows) |
-| 32 GB ou mais | Compressão de memória desligada, porque só gasta CPU |
-| Todas | Memória virtual de volta para "gerenciada pelo Windows" se estiver desativada ou pequena demais. Serviços agrupados em menos processos `svchost` |
+- **Memória virtual:** se estiver desativada ou pequena demais, volta para "gerenciada pelo Windows". Sem ela, jogos fecham sozinhos.
+- **Compressão de memória:** é mantida como está. Se estiver desligada (por outro programa ou por uma versão anterior do kit), o script pergunta se quer religar (padrão do Windows). Se o SysMain estiver desativado, ele é religado, porque a compressão depende dele.
 
-Agrupar os serviços diminui bastante o número de processos no Gerenciador de Tarefas, mas quase não muda o FPS. O ganho real com pouca RAM vem do Modo Sessão de Jogo.
+### Ajustes retirados (E1)
+
+Versões anteriores do kit aplicavam, sem perguntar, ajustes sem ganho comprovado. Eles foram retirados:
+
+| Ajuste | Antes | Agora |
+|---|---|---|
+| `SvcHostSplitThresholdInKB` | Igual à RAM instalada | Removido |
+| `SystemResponsiveness` / `NetworkThrottlingIndex` | 10 / sem limite | Padrão do Windows (20 / 10) |
+| MMCSS `Tasks\Games` (Priority, Scheduling, SFIO) | 6 / High / High | Padrão do Windows (2 / Medium / Normal) |
+| Compressão de memória com 32 GB+ | Desligada | Mantida |
+| HAGS | Ligado na opção [3] (padrão Sim) | Não é alterado; opção manual no [8] |
+| Limpeza da memória em espera e de outros programas | Na sessão de jogo | Removida |
+| Desligar a Integridade de Memória (HVCI) e excluir pastas no Defender | No [8] | Removidos |
+
+Se o PC ainda estiver com o valor que o kit gravava, as opções [8] do Otimizar-Windows e [3] do Otimizar-Jogos mostram cada item e perguntam se quer voltar ao valor original (do backup) ou ao padrão do Windows. O **[R] Restaurar** continua desfazendo tudo o que o kit alterou, inclusive exclusões do Defender e o HVCI de versões antigas.
 
 ### Prioridade permanente [5]
 
@@ -124,14 +137,16 @@ Grava no registro, em `Image File Execution Options\jogo.exe\PerfOptions`, para 
 
 ### Avançado [8]
 
-Os ganhos aqui são pequenos, de 0 a 3%. Cada ajuste explica o que faz, pergunta antes e entra no **[R] Restaurar**:
+Os ganhos aqui são pequenos ou dependem do hardware. Cada ajuste explica o que faz, pergunta antes (padrão Não) e entra no **[R] Restaurar**. Meça o FPS antes e depois:
 
-- Integridade de Memória (VBS/HVCI)
-- Modo MSI da placa de vídeo
-- `Win32PrioritySeparation` em 0x26
-- Resolução de timer global (Windows 11)
-- Desligar o Power Throttling
-- Exclusão do Defender para as pastas de jogos
+1. Modo MSI da placa de vídeo
+2. `Win32PrioritySeparation` em 0x26
+3. Resolução de timer global (Windows 11)
+4. Desligar o Power Throttling
+5. **Agendamento de GPU por hardware (HAGS):** liga ou desliga. Antes, verifica pelo DxDiag se o driver suporta. O efeito depende da placa, do driver e do jogo; o DLSS 3 exige HAGS ligado.
+6. **Perfil multimídia para jogos (MMCSS) — EXPERIMENTAL:** `SystemResponsiveness`, `NetworkThrottlingIndex` e a tarefa `Games` do agendador multimídia. Só afeta jogos que se registram no MMCSS e não tem ganho comprovado. Fica marcado como escolha do técnico e pode ser desfeito na mesma opção.
+
+A Integridade de Memória (HVCI) e o Windows Defender **não são alterados** pelo kit. A verificação [1] avisa se a Integridade de Memória estiver desligada.
 
 ### Seja honesto com o cliente
 
@@ -146,7 +161,7 @@ Os ajustes do Windows costumam dar de 0 a 10% de FPS médio, e a melhora maior a
 - Temperatura sob controle: limpeza e pasta térmica
 - No notebook, jogar na tomada e na placa dedicada
 
-O script **não** faz o que costuma piorar ou deixar o PC inseguro: desligar a memória virtual, desligar as proteções contra Spectre/Meltdown, usar "limpadores de RAM" em loop ou aplicar ajustes de rede como Nagle/TcpAckFrequency, que não mudam nada nos jogos atuais.
+O script **não** faz o que costuma piorar ou deixar o PC inseguro: desligar a memória virtual, a compressão de memória, a Integridade de Memória, o Defender ou as proteções contra Spectre/Meltdown; limpar a memória em espera ("limpadores de RAM"); usar prioridade Tempo Real; ou aplicar ajustes de rede como Nagle/TcpAckFrequency, que não mudam nada nos jogos atuais.
 
 ## Limpeza profunda
 
@@ -210,7 +225,8 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `Sintaxe.Tests.ps1` | Todos os scripts abrem no Windows PowerShell 5.1 sem erro; UTF-8 com BOM; CRLF; `#Requires -Version 5.1`; parâmetros usados pelo AG Vexa, pelo `Iniciar.bat` e pelo Pós-Formatação continuam existindo; `.bat` em ASCII e CRLF |
 | `CodigoCSharp.Tests.ps1` | O código C# embutido no `Otimizar-Jogos.ps1` compila no compilador do PowerShell 5.1 (C# 5) |
 | `Backup.Tests.ps1` | Backup e restauração do registro com as funções reais dos scripts, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update, ajustes experimentais só com confirmação (padrão Não), sem prioridade Tempo Real |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente |
+| `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):
 
@@ -221,7 +237,7 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 .\Testes\Executar-Testes.ps1 -Conformidade   # só as regras do projeto
 ```
 
-O GitHub Actions (workflow **Qualidade**) roda tudo isso no Windows a cada envio, compila o AG Vexa e verifica os scripts de leads. Os testes de **Conformidade** ainda não bloqueiam: eles mostram o que será corrigido na próxima etapa.
+O GitHub Actions (workflow **Qualidade**) roda tudo isso no Windows a cada envio, compila o AG Vexa e verifica os scripts de leads. Desde a E1, os testes de **Conformidade** também reprovam o envio.
 
 ## Busca de leads (Google Places)
 

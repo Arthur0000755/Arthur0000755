@@ -12,7 +12,7 @@
       - Desativação de Widgets, Copilot, Bing na pesquisa, dicas e anúncios
       - Bloqueio de apps da Store rodando em segundo plano
       - Efeitos visuais voltados para desempenho
-      - Ajustes de desempenho (svchost, energia, Game DVR, atraso de inicialização)
+      - Ajustes de desempenho (energia, Game DVR, atraso de inicialização)
       - Otimização de disco conforme o tipo (HD mecânico ou SSD)
       - Remoção de aplicativos pré-instalados (bloatware)
 
@@ -297,12 +297,30 @@ function Set-Reg {
         return
     }
     try {
+        if (-not (Test-Path $Path)) {
+            # Guarda a chave mais alta que será criada, para apagá-la ao restaurar
+            $nova = $Path
+            $pai = Split-Path $Path -Parent
+            while ($pai -and -not (Test-Path $pai)) { $nova = $pai; $pai = Split-Path $pai -Parent }
+            New-Item -Path $Path -Force | Out-Null
+            Add-Backup @{ Kind = 'RegKeyCriada'; Path = $nova; Name = '' }
+        }
         Backup-ValorRegistro $Path $Name
-        if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
     } catch {
         Write-Log "  Falha ao gravar $Path\$Name : $($_.Exception.Message)" 'ERRO'
     }
+}
+
+# Verdadeiro se a chave (e as subchaves) não têm nenhum valor
+function Test-ChaveVazia([string]$Path) {
+    $item = Get-Item -Path $Path -ErrorAction SilentlyContinue
+    if (-not $item) { return $true }
+    if ($item.ValueCount -gt 0) { return $false }
+    foreach ($sub in @(Get-ChildItem -Path $Path -ErrorAction SilentlyContinue)) {
+        if (-not (Test-ChaveVazia $sub.PSPath)) { return $false }
+    }
+    return $true
 }
 
 function Set-InicioServico {
@@ -553,16 +571,10 @@ function Invoke-EfeitosVisuais {
 function Invoke-Desempenho {
     Write-Log '[Desempenho] Ajustes de sistema' 'TITULO'
 
-    # Agrupa serviços em menos processos svchost.exe (o Windows separa cada
-    # serviço em um processo quando há mais de 3,5 GB de RAM).
-    $ramKB = [int]((Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory / 1KB)
-    Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control' 'SvcHostSplitThresholdInKB' $ramKB
-    Write-Log '  + Serviços agrupados em menos processos svchost.exe (vale após reiniciar)' 'OK'
-
-    # Prioridade para programas em primeiro plano / multimídia
-    $mm = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
-    Set-Reg $mm 'SystemResponsiveness' 10
-    Set-Reg $mm 'NetworkThrottlingIndex' 0xffffffff
+    # Versões anteriores gravavam SvcHostSplitThresholdInKB, SystemResponsiveness e
+    # NetworkThrottlingIndex sem perguntar. Foram retirados (sem ganho comprovado);
+    # se o PC ainda estiver com o valor do kit, oferece voltar ao original.
+    Invoke-RevisaoAjustesAntigos
 
     # Remove o atraso artificial dos programas de inicialização
     Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' 'StartupDelayInMSec' 0
@@ -571,7 +583,7 @@ function Invoke-Desempenho {
     Set-Reg 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
     Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
     Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1
-    Write-Log '  + Prioridade de CPU, atraso de inicialização e Game DVR ajustados' 'OK'
+    Write-Log '  + Atraso de inicialização e Game DVR ajustados' 'OK'
 
     # Plano de energia
     $notebook = [bool](Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
@@ -581,6 +593,60 @@ function Invoke-Desempenho {
         Confirm-Acao 'Ativar plano de energia "Alto desempenho"?' $true
     }
     if ($aplicarEnergia) { Set-PlanoAltoDesempenho }
+}
+
+# ---------------------------------------------------------------------------
+# Ajustes retirados do kit (etapa E1 do projeto)
+# ---------------------------------------------------------------------------
+# ValorKit = o que versões anteriores do kit gravavam; Padrao = valor de fábrica do
+# Windows 10/11. Só é revertido o item que ainda está EXATAMENTE com o valor do kit.
+function Get-AjustesAntigosKit {
+    $mm = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+    $ramKB = [int]((Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory / 1KB)
+    @(
+        [pscustomobject]@{ Path = $mm; Name = 'SystemResponsiveness'; ValorKit = 10; Padrao = 20; Type = 'DWord'
+            Descricao = 'Reserva de CPU do agendador multimídia (MMCSS)' }
+        [pscustomobject]@{ Path = $mm; Name = 'NetworkThrottlingIndex'; ValorKit = -1; Padrao = 10; Type = 'DWord'
+            Descricao = 'Limite de rede durante reprodução de mídia' }
+        [pscustomobject]@{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control'; Name = 'SvcHostSplitThresholdInKB'
+            ValorKit = $ramKB; Padrao = 3670016; Type = 'DWord'; Descricao = 'Agrupamento de serviços (svchost)' }
+    )
+}
+
+# Valor do registro como o Windows guarda (DWORD sempre como Int32: 0xFFFFFFFF = -1)
+function Get-ValorRegistroBruto([string]$Path, [string]$Name) {
+    $chave = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (-not $chave) { return $null }
+    $chave.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+}
+
+# Itens que o técnico ativou de propósito pelo Avançado do Otimizar-Jogos (não reverter)
+function Get-AjustesExperimentaisAtivos {
+    $arquivo = Join-Path $Script:DataDir 'ajustes-experimentais.json'
+    if (-not (Test-Path $arquivo)) { return @() }
+    try { @(Read-ListaJson $arquivo) } catch { @() }
+}
+
+function Invoke-RevisaoAjustesAntigos {
+    $experimentais = @(Get-AjustesExperimentaisAtivos)
+    $pendentes = @(Get-AjustesAntigosKit | Where-Object {
+        $atual = Get-ValorRegistroBruto $_.Path $_.Name
+        $null -ne $atual -and "$atual" -eq "$($_.ValorKit)" -and $experimentais -notcontains $_.Name
+    })
+    if ($pendentes.Count -eq 0) { return }
+
+    Write-Log '  Ajustes de versões anteriores do kit, retirados por não terem ganho comprovado:' 'AVISO'
+    foreach ($p in $pendentes) {
+        # Volta ao valor original guardado no backup; sem backup, ao padrão do Windows
+        $original = $Script:Backup | Where-Object { $_.Kind -eq 'Registry' -and $_.Path -eq $p.Path -and $_.Name -eq $p.Name -and $_.Existed } |
+            Select-Object -First 1
+        $p | Add-Member -NotePropertyName Destino -NotePropertyValue $(if ($original) { $original.Value } else { $p.Padrao }) -Force
+        Write-Log ('    - {0} ({1}): {2} -> {3}' -f $p.Descricao, $p.Name, $p.ValorKit, $p.Destino)
+    }
+    if (Confirm-Acao 'Voltar esses itens ao valor original do Windows?' $true) {
+        foreach ($p in $pendentes) { Set-Reg $p.Path $p.Name $p.Destino $p.Type }
+        Write-Log '  + Valores originais do Windows restaurados (vale após reiniciar)' 'OK'
+    }
 }
 
 function Set-PlanoAltoDesempenho {
@@ -758,6 +824,10 @@ function Invoke-Restaurar {
                         Remove-ItemProperty -Path $e.Path -Name $e.Name -ErrorAction SilentlyContinue
                     }
                 }
+                'RegKeyCriada' {
+                    # Só apaga se continuar vazia (nada de outro programa é removido)
+                    if ((Test-Path $e.Path) -and (Test-ChaveVazia $e.Path)) { Remove-Item -Path $e.Path -Recurse -Force }
+                }
                 'Task' {
                     Enable-ScheduledTask -TaskPath $e.Path -TaskName $e.Name -ErrorAction Stop | Out-Null
                 }
@@ -805,7 +875,7 @@ function Show-Menu {
     Write-Host '  [5]  Desativar Widgets, Copilot, Bing, dicas e anúncios'
     Write-Host '  [6]  Bloquear apps em segundo plano'
     Write-Host '  [7]  Efeitos visuais para desempenho'
-    Write-Host '  [8]  Ajustes de desempenho (energia, svchost, jogos)'
+    Write-Host '  [8]  Ajustes de desempenho (energia, Game DVR, inicialização)'
     Write-Host '  [9]  Otimização de disco (detecta HD mecânico / SSD)'
     Write-Host '  [10] Remover aplicativos pré-instalados (bloatware)'
     Write-Host '  [11] Ver programas que iniciam com o Windows'

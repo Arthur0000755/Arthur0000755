@@ -28,17 +28,9 @@ jobs:
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 
-      - name: Testes e análise estática
+      - name: Testes (inclui conformidade) e análise estática
         shell: powershell
         run: .\Testes\Executar-Testes.ps1 -PastaResultados "$env:RUNNER_TEMP\resultados"
-
-      # Regras do projeto ainda não atendidas (corrigidas na etapa E1).
-      # Não bloqueia por enquanto; o resultado aparece no log e nos artefatos.
-      - name: Conformidade com as regras do projeto (informativo)
-        if: always()
-        continue-on-error: true
-        shell: powershell
-        run: .\Testes\Executar-Testes.ps1 -Conformidade -PastaResultados "$env:RUNNER_TEMP\resultados"
 
       - name: Guardar resultados
         if: always()

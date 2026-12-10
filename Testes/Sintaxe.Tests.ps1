@@ -16,7 +16,7 @@ BeforeDiscovery {
         @{ Nome = 'Otimizar-Windows.ps1'; Parametros = @('Recomendado', 'RemoverApps', 'Restaurar', 'Simular', 'SemPontoRestauracao') }
         @{ Nome = 'Reparar-Windows.ps1';  Parametros = @('Completo') }
         @{ Nome = 'Limpeza-Profunda.ps1'; Parametros = @('SemPerguntas', 'PastaLog') }
-        @{ Nome = 'Otimizar-Jogos.ps1';   Parametros = @('Simular', 'SessaoJogo', 'Monitor') }
+        @{ Nome = 'Otimizar-Jogos.ps1';   Parametros = @('Simular', 'SessaoJogo', 'Monitor', 'PrioridadeAlta') }
     )
 }
 
