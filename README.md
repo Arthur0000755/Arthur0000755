@@ -35,6 +35,8 @@ O programa usa o .NET Framework 4.8, que já vem no Windows 10 e 11, então não
 
 Para mudar o telefone, o Instagram ou o nome no relatório, edite `App\AGVexa\Marca.cs` e compile de novo.
 
+Sem o .NET SDK no PC: a cada envio ao GitHub, o CI compila o programa. Abra a aba **Actions**, entre na última execução do workflow **Qualidade** e baixe o artefato **AGVexa** (é um .zip com o `AGVexa.exe`).
+
 ## Scripts
 
 | Script | Para que serve | Altera o sistema? |
@@ -198,6 +200,28 @@ O script não entra em atalhos de pasta (junções e links simbólicos), para nu
 - As listas de serviços, aplicativos removidos e programas do pós-formatação ficam no início de cada script e podem ser editadas.
 - As alterações de usuário (efeitos visuais, anúncios etc.) valem para a conta que confirmou a permissão de administrador. Rode logado na conta do cliente.
 - Com a indexação desativada, a busca do Outlook fica mais lenta. Se o cliente depende disso, responda "N" na pergunta.
+
+## Testes automáticos
+
+A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **sem alterar o sistema**:
+
+| Arquivo | O que verifica |
+|---|---|
+| `Sintaxe.Tests.ps1` | Todos os scripts abrem no Windows PowerShell 5.1 sem erro; UTF-8 com BOM; CRLF; `#Requires -Version 5.1`; parâmetros usados pelo AG Vexa, pelo `Iniciar.bat` e pelo Pós-Formatação continuam existindo; `.bat` em ASCII e CRLF |
+| `CodigoCSharp.Tests.ps1` | O código C# embutido no `Otimizar-Jogos.ps1` compila no compilador do PowerShell 5.1 (C# 5) |
+| `Backup.Tests.ps1` | Backup e restauração do registro com as funções reais dos scripts, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update, ajustes experimentais só com confirmação (padrão Não), sem prioridade Tempo Real |
+
+No Windows (não precisa de administrador):
+
+```powershell
+Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+.\Testes\Executar-Testes.ps1                 # testes + análise estática
+.\Testes\Executar-Testes.ps1 -Conformidade   # só as regras do projeto
+```
+
+O GitHub Actions (workflow **Qualidade**) roda tudo isso no Windows a cada envio, compila o AG Vexa e verifica os scripts de leads. Os testes de **Conformidade** ainda não bloqueiam: eles mostram o que será corrigido na próxima etapa.
 
 ## Busca de leads (Google Places)
 

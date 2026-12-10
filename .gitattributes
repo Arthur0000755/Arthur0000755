@@ -2,3 +2,6 @@
 # para funcionar tanto baixando o .zip quanto copiando o arquivo "raw".
 *.ps1 -text
 *.bat -text
+*.psm1 -text
+*.psd1 -text
+*.json -text
