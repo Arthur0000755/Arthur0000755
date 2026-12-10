@@ -32,7 +32,7 @@ AfterAll {
 Describe 'Otimizar-Windows: backup e restauração do registro' -Tag 'Windows' {
     BeforeAll {
         . ([scriptblock]::Create((Get-TextoFuncoes 'Otimizar-Windows.ps1' @(
-            'Write-Log', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
+            'Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
             'Backup-ValorRegistro', 'Set-Reg', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
     }
     BeforeEach {
@@ -123,8 +123,8 @@ Describe 'Otimizar-Windows: backup e restauração do registro' -Tag 'Windows' {
 Describe 'Otimizar-Jogos: backup e restauração do registro' -Tag 'Windows' {
     BeforeAll {
         . ([scriptblock]::Create((Get-TextoFuncoes 'Otimizar-Jogos.ps1' @(
-            'Write-Log', 'Get-ChaveBackup', 'Add-Backup', 'Save-Backup', 'Set-Reg', 'Get-Reg',
-            'Test-ChaveVazia', 'Set-OpcaoDirectX', 'Invoke-Restaurar'))))
+            'Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Add-Backup', 'Save-Backup',
+            'Set-Reg', 'Get-Reg', 'Test-ChaveVazia', 'Set-OpcaoDirectX', 'Get-JogosCadastrados', 'Invoke-Restaurar'))))
     }
     BeforeEach {
         Initialize-EstadoBackup 'backup-jogos.json'
@@ -156,10 +156,38 @@ Describe 'Otimizar-Jogos: backup e restauração do registro' -Tag 'Windows' {
         $script:GravadoDx | Should -Be 'VRROptimizeEnable=0;AutoHDREnable=1;SwapEffectUpgradeEnable=1;'
     }
 
+    It 'restaura VÁRIOS valores de uma vez' {
+        New-ItemProperty -Path $chave -Name 'A' -Value 1 -PropertyType DWord | Out-Null
+        New-ItemProperty -Path $chave -Name 'B' -Value 'b' -PropertyType String | Out-Null
+        Set-Reg $chave 'A' 2
+        Set-Reg $chave 'B' 'x' 'String'
+        Set-Reg $chave 'C' 3
+        Save-Backup
+        Invoke-Restaurar
+        (Get-ItemProperty $chave).A | Should -Be 1
+        (Get-ItemProperty $chave).B | Should -Be 'b'
+        (Get-Item $chave).GetValueNames() | Should -Not -Contain 'C'
+    }
+
     It 'lê um backup no formato atual (v1) sem erro' {
-        $dados = @(Get-Content (Join-Path $PSScriptRoot 'Dados\backup-jogos-v1.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+        $dados = @(Read-ListaJson (Join-Path $PSScriptRoot 'Dados\backup-jogos-v1.json'))
         $dados.Count | Should -Be 5
         @($dados | Where-Object { -not $_.Kind }).Count | Should -Be 0
+    }
+
+    It 'recupera um backup gravado aninhado por versões anteriores (bug do PowerShell 5.1)' {
+        $dados = @(Read-ListaJson (Join-Path $PSScriptRoot 'Dados\backup-jogos-aninhado.json'))
+        $dados.Count | Should -Be 3
+        @($dados | Where-Object { $_ -is [System.Array] }).Count | Should -Be 0
+        $dados[0].Name | Should -Be 'HwSchMode'
+    }
+
+    It 'lista os jogos cadastrados no modo automático um por um' {
+        $script:AutoConfigFile = Join-Path $script:DataDir 'jogos-sessao.json'
+        ConvertTo-Json -InputObject @('C:\Jogos\a.exe', 'C:\Jogos\b.exe') | Set-Content $script:AutoConfigFile -Encoding UTF8
+        $jogos = @(Get-JogosCadastrados)
+        $jogos.Count | Should -Be 2
+        $jogos[1] | Should -Be 'C:\Jogos\b.exe'
     }
 }
 
@@ -168,7 +196,7 @@ Describe 'Otimizar-Windows: restauração de chaves criadas' -Tag 'Windows', 'Co
     # Hoje o Otimizar-Windows não registra isso (o Otimizar-Jogos registra).
     BeforeAll {
         . ([scriptblock]::Create((Get-TextoFuncoes 'Otimizar-Windows.ps1' @(
-            'Write-Log', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
+            'Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Import-Backup', 'Add-Backup', 'Save-Backup',
             'Backup-ValorRegistro', 'Set-Reg', 'ConvertTo-ValorRegistro', 'Invoke-Restaurar'))))
     }
     It 'apaga na restauração a chave que o script criou' {

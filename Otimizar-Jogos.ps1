@@ -185,10 +185,25 @@ function Get-NvidiaSmi {
 $Script:Backup = New-Object System.Collections.ArrayList
 $Script:BackupChaves = @{}
 
+# Lê um arquivo JSON que guarda uma LISTA e devolve os itens um por um.
+# No Windows PowerShell 5.1 o ConvertFrom-Json entrega a lista inteira como um único
+# objeto: "@(... | ConvertFrom-Json)" virava uma lista com um item só (a lista toda).
+# Também desfaz listas aninhadas gravadas por versões anteriores com esse problema.
+function Expand-ListaJson($Item) {
+    if ($null -eq $Item) { return }
+    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
+    else { $Item }
+}
+
+function Read-ListaJson([string]$Arquivo) {
+    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
+    Expand-ListaJson $dados
+}
+
 function Get-ChaveBackup($e) { '{0}|{1}|{2}' -f $e.Kind, $e.Path, $e.Name }
 
 if (Test-Path $Script:BackupFile) {
-    foreach ($e in @(Get-Content $Script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+    foreach ($e in @(Read-ListaJson $Script:BackupFile)) {
         [void]$Script:Backup.Add($e); $Script:BackupChaves[(Get-ChaveBackup $e)] = $true
     }
 }
@@ -1570,7 +1585,7 @@ function Invoke-SessaoJogo {
 # ---------------------------------------------------------------------------
 function Get-JogosCadastrados {
     if (-not (Test-Path $Script:AutoConfigFile)) { return @() }
-    try { return @(Get-Content $Script:AutoConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json | Where-Object { $_ }) } catch { return @() }
+    try { return @(Read-ListaJson $Script:AutoConfigFile | Where-Object { $_ }) } catch { return @() }
 }
 
 function Save-JogosCadastrados([string[]]$Lista) {
@@ -1907,7 +1922,7 @@ function Show-MenuAvancado {
 function Invoke-Restaurar {
     Write-Log '[Restaurar] Revertendo as otimizações para jogos' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) { Write-Log 'Nenhum backup encontrado.' 'AVISO'; return }
-    $entradas = @(Get-Content $Script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $entradas = @(Read-ListaJson $Script:BackupFile)
     [array]::Reverse($entradas)
     foreach ($e in $entradas) {
         try {

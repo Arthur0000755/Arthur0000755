@@ -1,0 +1,26 @@
+﻿[
+    [
+        {
+            "Type": "DWord",
+            "Value": 0,
+            "Existed": true,
+            "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+            "Kind": "Registry",
+            "Name": "HwSchMode"
+        },
+        {
+            "Kind": "PowerPlan",
+            "Path": "ativo",
+            "Name": "plano",
+            "Value": "381b4222-f694-41f0-9685-ff5bb260df2e"
+        }
+    ],
+    {
+        "Type": "DWord",
+        "Value": 1,
+        "Existed": true,
+        "Path": "HKCU:\\System\\GameConfigStore",
+        "Kind": "Registry",
+        "Name": "GameDVR_Enabled"
+    }
+]

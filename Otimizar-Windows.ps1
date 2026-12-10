@@ -229,13 +229,27 @@ function Get-NomeTipoDisco {
 $Script:Backup = New-Object System.Collections.ArrayList
 $Script:BackupChaves = @{}
 
+# Lê um arquivo JSON que guarda uma LISTA e devolve os itens um por um.
+# No Windows PowerShell 5.1 o ConvertFrom-Json entrega a lista inteira como um único
+# objeto: "@(... | ConvertFrom-Json)" virava uma lista com um item só (a lista toda).
+# Também desfaz listas aninhadas gravadas por versões anteriores com esse problema.
+function Expand-ListaJson($Item) {
+    if ($null -eq $Item) { return }
+    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
+    else { $Item }
+}
+
+function Read-ListaJson([string]$Arquivo) {
+    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
+    Expand-ListaJson $dados
+}
+
 function Get-ChaveBackup($Entrada) { '{0}|{1}|{2}' -f $Entrada.Kind, $Entrada.Path, $Entrada.Name }
 
 function Import-Backup {
     if (-not (Test-Path $Script:BackupFile)) { return }
     try {
-        $dados = Get-Content -Path $Script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($entrada in @($dados)) {
+        foreach ($entrada in @(Read-ListaJson $Script:BackupFile)) {
             [void]$Script:Backup.Add($entrada)
             $Script:BackupChaves[(Get-ChaveBackup $entrada)] = $true
         }
@@ -723,7 +737,7 @@ function Invoke-Restaurar {
         Write-Log 'Você ainda pode usar o Ponto de Restauração "Antes do Otimizador Windows" (rstrui.exe).'
         return
     }
-    $entradas = @(Get-Content -Path $Script:BackupFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+    $entradas = @(Read-ListaJson $Script:BackupFile)
     [array]::Reverse($entradas)
     $tiposServico = @{ 2 = 'Automatic'; 3 = 'Manual'; 4 = 'Disabled' }
 

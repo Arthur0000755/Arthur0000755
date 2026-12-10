@@ -42,25 +42,32 @@ BeforeAll {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Get-CaminhoScript $Nome), [ref]$tokens, [ref]$erros)
         $texto = $ast.Extent.Text
         foreach ($t in ($tokens | Where-Object Kind -eq 'Comment' | Sort-Object { $_.Extent.StartOffset } -Descending)) {
-            $texto = $texto.Remove($t.Extent.StartOffset, $t.Extent.EndOffset - $t.Extent.StartOffset)
+            # Mantém as quebras de linha do comentário para os números de linha continuarem certos
+            $quebras = ([regex]::Matches($t.Text, '\n')).Count
+            $texto = $texto.Remove($t.Extent.StartOffset, $t.Extent.EndOffset - $t.Extent.StartOffset).Insert(
+                $t.Extent.StartOffset, ("`n" * $quebras))
         }
         $texto
+    }
+
+    # Linhas de código (sem comentários) que casam com o padrão, como "Script linha N: texto"
+    function Find-CodigoProibido([string]$Padrao) {
+        foreach ($s in Get-ScriptsKit) {
+            $linhas = (Get-CodigoSemComentarios $s.Name) -split "`r?`n"
+            for ($i = 0; $i -lt $linhas.Count; $i++) {
+                if ($linhas[$i] -match $Padrao) { '{0} linha {1}: {2}' -f $s.Name, ($i + 1), $linhas[$i].Trim() }
+            }
+        }
     }
 }
 
 Describe 'Conformidade: memória' -Tag 'Conformidade' {
     It 'C1: nenhum script limpa a lista de memória em espera (MemoryPurgeStandbyList / NtSetSystemInformation)' {
-        foreach ($s in Get-ScriptsKit) {
-            $codigo = Get-CodigoSemComentarios $s.Name
-            $codigo | Should -Not -Match 'NtSetSystemInformation' -Because "$($s.Name) não pode limpar o cache do Windows"
-            $codigo | Should -Not -Match 'MemoryPurgeStandbyList|PurgeStandby' -Because "$($s.Name) não pode limpar o cache do Windows"
-        }
+        Find-CodigoProibido 'NtSetSystemInformation|MemoryPurgeStandbyList|PurgeStandby' | Should -BeNullOrEmpty
     }
 
     It 'C2: nenhum script esvazia a memória de outros programas (EmptyWorkingSet)' {
-        foreach ($s in Get-ScriptsKit) {
-            Get-CodigoSemComentarios $s.Name | Should -Not -Match 'EmptyWorkingSet|SetProcessWorkingSetSize' -Because $s.Name
-        }
+        Find-CodigoProibido 'EmptyWorkingSet|SetProcessWorkingSetSize' | Should -BeNullOrEmpty
     }
 
     It 'C5: a compressão de memória só é desligada para restaurar o estado original do usuário' {
@@ -140,9 +147,7 @@ Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
     }
 
     It 'Nenhum script usa prioridade Tempo Real' {
-        foreach ($s in Get-ScriptsKit) {
-            Get-CodigoSemComentarios $s.Name | Should -Not -Match "'RealTime'|PriorityClass\s*=\s*'?24'?" -Because $s.Name
-        }
+        Find-CodigoProibido "'RealTime'|PriorityClass\s*=\s*'?24'?" | Should -BeNullOrEmpty
     }
 
     It 'C10: a pausa do Windows Update na sessão é restaurada (Restore-Sessao reinicia os serviços)' {
