@@ -1453,7 +1453,8 @@ function Get-RecomendacoesHardware($Perfil) {
     if ($Perfil.Mpo -like 'desativado*') {
         & $add 'MpoDesativado' 'info' 'MPO desativado manualmente (OverlayTestMode = 5). Isso costuma ser feito para corrigir tela piscando com alguns drivers. O kit não altera; se o problema não existe mais, consulte o fabricante da placa antes de reativar.'
     }
-    @($lista)
+    # ToArray: no PowerShell 5.1, @() sobre List[object] lança "Argument types do not match"
+    $lista.ToArray()
 }
 
 function Show-PerfilHardware($Perfil) {
