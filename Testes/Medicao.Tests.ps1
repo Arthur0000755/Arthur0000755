@@ -83,11 +83,12 @@ Describe 'Medição (E5): fontes ausentes viram indisponível' -Tag 'Windows' {
 
     It 'sem contadores de GPU, sem nvidia-smi e sem evento de boot: indisponível, o resto continua' {
         Mock Start-Sleep -ModuleName KitComum { }
+        # As outras classes vão para o comando real; só os contadores de GPU falham
+        Mock Get-CimInstance -ModuleName KitComum { CimCmdlets\Get-CimInstance @PesterBoundParameters }
         Mock Get-CimInstance -ModuleName KitComum -ParameterFilter { $ClassName -eq 'Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine' } {
             throw 'Classe inválida'
         }
-        Mock Get-Command -ModuleName KitComum -ParameterFilter { $Name -eq 'nvidia-smi.exe' } { $null }
-        Mock Test-Path -ModuleName KitComum -ParameterFilter { $LiteralPath -like '*nvidia-smi.exe' } { $false }
+        Mock Get-CaminhoNvidiaSmi -ModuleName KitComum { $null }
         Mock Get-WinEvent -ModuleName KitComum { throw 'Nenhum evento encontrado' }
 
         $m = Get-MedicaoSistema -Rotulo 'sem fontes' -Segundos 3
@@ -103,6 +104,7 @@ Describe 'Medição (E5): fontes ausentes viram indisponível' -Tag 'Windows' {
 
     Context 'tempo de boot (evento 100 do Diagnostics-Performance)' {
         BeforeEach {
+            Mock Get-CimInstance -ModuleName KitComum { CimCmdlets\Get-CimInstance @PesterBoundParameters }
             Mock Get-CimInstance -ModuleName KitComum -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' } {
                 [pscustomobject]@{ LastBootUpTime = (Get-Date).AddHours(-1) }
             }
