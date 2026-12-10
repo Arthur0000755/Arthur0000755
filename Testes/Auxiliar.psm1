@@ -87,6 +87,21 @@ function Get-ArgumentoPosicional($Chamada, [int]$Indice) {
     $arg.Extent.Text
 }
 
+# Valor de um parâmetro nomeado (ex.: -Ajuste 'ID'), como texto ou valor constante
+function Get-ArgumentoNomeado($Chamada, [string]$Parametro) {
+    $elementos = @($Chamada.CommandElements)
+    for ($i = 1; $i -lt $elementos.Count; $i++) {
+        $e = $elementos[$i]
+        if ($e -is [System.Management.Automation.Language.CommandParameterAst] -and $e.ParameterName -eq $Parametro) {
+            $arg = if ($e.Argument) { $e.Argument } elseif ($i + 1 -lt $elementos.Count) { $elementos[$i + 1] } else { $null }
+            if ($null -eq $arg) { return $null }
+            if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $arg.Value }
+            return $arg.Extent.Text
+        }
+    }
+    $null
+}
+
 # Verdadeiro se o nó só roda depois de uma confirmação do usuário:
 # algum "if" acima dele tem Confirm-Acao na condição.
 # Devolve o texto do valor padrão da confirmação ('$false', '$true', expressão) ou $null.

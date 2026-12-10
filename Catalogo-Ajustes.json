@@ -1,0 +1,853 @@
+﻿[
+  {
+    "Id": "WIN-PRIV-TELEMETRIA",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Privacidade",
+    "Titulo": "Telemetria no mínimo permitido",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Política oficial da Microsoft (Diagnóstico e comentários). No Home/Pro o Windows trata 0 como \"Obrigatório\" (o mínimo dessas edições); também desliga os pedidos de avaliação.",
+    "ComoMedir": "Configurações > Privacidade > Diagnóstico e comentários mostra \"gerenciado pela organização\".",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+        "Name": "AllowTelemetry",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+        "Name": "DoNotShowFeedbackNotifications",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules",
+        "Name": "NumberOfSIUFInPeriod",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-PRIV-PUBLICIDADE",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Privacidade",
+    "Titulo": "ID de publicidade e experiências personalizadas",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Desliga o identificador de anúncios e o uso dos dados de diagnóstico para dicas e ofertas (opções do próprio Windows).",
+    "ComoMedir": "Configurações > Privacidade > Geral: as opções aparecem desligadas.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AdvertisingInfo",
+        "Name": "DisabledByGroupPolicy",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+        "Name": "Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy",
+        "Name": "TailoredExperiencesWithDiagnosticDataEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-PRIV-ATIVIDADES",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Privacidade",
+    "Titulo": "Histórico de atividades",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Política oficial: o Windows deixa de guardar e enviar o histórico de programas e arquivos abertos.",
+    "ComoMedir": "Configurações > Privacidade > Histórico de atividades aparece desligado e gerenciado.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+        "Name": "EnableActivityFeed",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+        "Name": "PublishUserActivities",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+        "Name": "UploadUserActivities",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-PRIV-RELATORIO-ERROS",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Privacidade",
+    "Titulo": "Envio de relatórios de erro",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "O Windows deixa de juntar e enviar relatórios de travamento para a Microsoft. Os logs de eventos continuam sendo gravados.",
+    "ComoMedir": "O serviço WerSvc deixa de criar pastas em C:\\ProgramData\\Microsoft\\Windows\\WER após um travamento.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting",
+        "Name": "Disabled",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-PRIV-RECALL",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Privacidade",
+    "Titulo": "Recall (capturas de tela analisadas por IA)",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 26100,
+    "Justificativa": "Política oficial do Windows 11 24H2 que impede o Recall de salvar capturas da tela. Em versões anteriores o recurso não existe.",
+    "ComoMedir": "Configurações > Privacidade > Recall e instantâneos aparece desligado e gerenciado.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "Name": "DisableAIDataAnalysis",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "Name": "DisableAIDataAnalysis",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-REC-WIDGETS",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Recursos",
+    "Titulo": "Widgets e Notícias e interesses",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Remove o painel de notícias, que fica carregando conteúdo da internet em segundo plano.",
+    "ComoMedir": "O botão de Widgets some da barra de tarefas; o processo Widgets.exe deixa de rodar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh",
+        "Name": "AllowNewsAndInterests",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Feeds",
+        "Name": "EnableFeeds",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-REC-COPILOT",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Recursos",
+    "Titulo": "Copilot do Windows",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Política oficial que desliga o Copilot integrado ao Windows.",
+    "ComoMedir": "O botão do Copilot some da barra de tarefas.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+        "Name": "TurnOffWindowsCopilot",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+        "Name": "TurnOffWindowsCopilot",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-REC-BUSCA-WEB",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Recursos",
+    "Titulo": "Cortana e resultados da web na pesquisa",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "A pesquisa do menu Iniciar fica só com arquivos e programas do PC: mais rápida e sem enviar o que é digitado.",
+    "ComoMedir": "Pesquisar algo no menu Iniciar não mostra mais resultados do Bing.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+        "Name": "AllowCortana",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer",
+        "Name": "DisableSearchBoxSuggestions",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+        "Name": "BingSearchEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-REC-SUGESTOES",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Recursos",
+    "Titulo": "Apps sugeridos, dicas e anúncios",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Impede a instalação silenciosa de apps patrocinados e os anúncios no menu Iniciar, na tela de bloqueio e no Explorador.",
+    "ComoMedir": "Depois de um tempo de uso, nenhum app sugerido aparece instalado no menu Iniciar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+        "Name": "DisableWindowsConsumerFeatures",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SilentInstalledAppsEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SystemPaneSuggestionsEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SoftLandingEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "PreInstalledAppsEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "OemPreInstalledAppsEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SubscribedContent-338388Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SubscribedContent-338389Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SubscribedContent-338393Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SubscribedContent-353694Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "Name": "SubscribedContent-353696Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "Name": "ShowSyncProviderNotifications",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-REC-EDGE-SEGUNDO-PLANO",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Recursos",
+    "Titulo": "Edge em segundo plano",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Políticas oficiais do Edge: ele deixa de ficar carregado na memória depois de fechado.",
+    "ComoMedir": "Com o Edge fechado, nenhum msedge.exe aparece no Gerenciador de Tarefas.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "Name": "StartupBoostEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "Name": "BackgroundModeEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-SEG-APPS-SEGUNDO-PLANO",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Segundo plano",
+    "Titulo": "Apps da Store em segundo plano",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "Apps da Store deixam de rodar sem estar abertos. O efeito depende de quantos apps o cliente usa; no Windows 11 cada app ainda pode ser liberado em Configurações.",
+    "ComoMedir": "Comparar o número de processos e a RAM em repouso antes e depois (Diagnóstico do PC).",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications",
+        "Name": "GlobalUserDisabled",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+        "Name": "BackgroundAppGlobalToggle",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-VIS-EFEITOS",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Efeitos visuais",
+    "Titulo": "Animações e transparência",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "Menos trabalho para a placa de vídeo e janelas que abrem sem animação. Diferença grande em PCs com vídeo integrado fraco; pequena em PCs com placa dedicada. Mantém a suavização de fontes e as miniaturas.",
+    "ComoMedir": "Uso da GPU em repouso (Gerenciador de Tarefas) e a sensação ao abrir e minimizar janelas.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects",
+        "Name": "VisualFXSetting",
+        "Value": 3,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Control Panel\\Desktop",
+        "Name": "UserPreferencesMask",
+        "Value": [
+          144,
+          18,
+          3,
+          128,
+          16,
+          0,
+          0,
+          0
+        ],
+        "Type": "Binary"
+      },
+      {
+        "Path": "HKCU:\\Control Panel\\Desktop",
+        "Name": "MenuShowDelay",
+        "Value": "100",
+        "Type": "String"
+      },
+      {
+        "Path": "HKCU:\\Control Panel\\Desktop\\WindowMetrics",
+        "Name": "MinAnimate",
+        "Value": "0",
+        "Type": "String"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "Name": "TaskbarAnimations",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\DWM",
+        "Name": "EnableAeroPeek",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "Name": "EnableTransparency",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-DES-ATRASO-INICIALIZACAO",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Desempenho",
+    "Titulo": "Atraso dos programas de inicialização",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "O Windows espera alguns segundos antes de abrir os programas da inicialização; sem o atraso eles abrem logo após o login.",
+    "ComoMedir": "Tempo entre o login e os ícones da bandeja aparecerem.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+        "Name": "StartupDelayInMSec",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-DES-GAMEDVR",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Desempenho",
+    "Titulo": "Gravação em segundo plano (Game DVR)",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "A gravação contínua usa GPU e disco o tempo todo. O Modo de Jogo continua ligado.",
+    "ComoMedir": "Uso de GPU e de disco em repouso durante um jogo, antes e depois.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\System\\GameConfigStore",
+        "Name": "GameDVR_Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
+        "Name": "AllowGameDVR",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\GameBar",
+        "Name": "AutoGameModeEnabled",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-DISCO-ENTREGA-OTIMIZADA",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Disco e rede",
+    "Titulo": "Atualizações só da Microsoft e da rede local",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "O PC deixa de enviar pedaços de atualização para outros PCs na internet (gasta upload). Continua compartilhando na rede local.",
+    "ComoMedir": "Configurações > Windows Update > Otimização de Entrega: \"PCs na rede local\".",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization",
+        "Name": "DODownloadMode",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "WIN-DISCO-PREFETCH-HD",
+    "Scripts": [
+      "Otimizar-Windows"
+    ],
+    "Categoria": "Disco e rede",
+    "Titulo": "Prefetch ligado em HD mecânico",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "Valor padrão do Windows. Em HD mecânico o Prefetch carrega antes os programas mais usados; só é aplicado quando o disco do sistema é HD.",
+    "ComoMedir": "Tempo para abrir os programas mais usados logo após ligar o PC.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters",
+        "Name": "EnablePrefetcher",
+        "Value": 3,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-MODO-JOGO",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Modo de Jogo",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Recurso do próprio Windows (já vem ligado): durante o jogo o Windows prioriza o processo dele e segura atualizações.",
+    "ComoMedir": "Configurações > Jogos > Modo de Jogo aparece ligado.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\GameBar",
+        "Name": "AutoGameModeEnabled",
+        "Value": 1,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\GameBar",
+        "Name": "AllowAutoGameMode",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-GAMEDVR",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Gravação em segundo plano (Game DVR)",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "A gravação contínua dos últimos minutos usa GPU e disco o tempo todo durante o jogo.",
+    "ComoMedir": "FPS médio e 1% low com a opção [2], antes e depois.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\System\\GameConfigStore",
+        "Name": "GameDVR_Enabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+        "Name": "AppCaptureEnabled",
+        "Value": 0,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
+        "Name": "AllowGameDVR",
+        "Value": 0,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-JANELA-OTIMIZADA",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Otimização de jogos em janela",
+    "Nivel": "Dependente",
+    "BuildMinimo": 22000,
+    "Justificativa": "Opção do Windows 11 (Configurações > Tela > Gráficos) que reduz a latência de jogos DirectX 10/11 em janela ou sem borda. Não tem efeito em tela cheia exclusiva nem em DirectX 12/Vulkan.",
+    "ComoMedir": "Latência e FPS com a opção [2] num jogo em modo janela sem borda.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
+        "Name": "DirectXUserGlobalSettings",
+        "Type": "String",
+        "ValorDinamico": "SwapEffectUpgradeEnable=1, mantendo as outras opções já gravadas"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-MOUSE-SEM-ACELERACAO",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Aceleração do mouse desligada",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Com \"Aprimorar precisão do ponteiro\" o mesmo movimento da mão move o cursor distâncias diferentes conforme a velocidade, o que atrapalha a mira.",
+    "ComoMedir": "Painel de Controle > Mouse > Opções do ponteiro: \"Aprimorar precisão\" desmarcado.",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Control Panel\\Mouse",
+        "Name": "MouseSpeed",
+        "Value": "0",
+        "Type": "String"
+      },
+      {
+        "Path": "HKCU:\\Control Panel\\Mouse",
+        "Name": "MouseThreshold1",
+        "Value": "0",
+        "Type": "String"
+      },
+      {
+        "Path": "HKCU:\\Control Panel\\Mouse",
+        "Name": "MouseThreshold2",
+        "Value": "0",
+        "Type": "String"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-SYSMAIN-RELIGAR",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Memória",
+    "Titulo": "SysMain religado para a compressão de memória",
+    "Nivel": "Comprovado",
+    "BuildMinimo": 0,
+    "Justificativa": "Volta ao padrão do Windows (Automático). A compressão de memória depende do SysMain; só é aplicado quando o técnico escolhe religar a compressão.",
+    "ComoMedir": "Get-MMAgent mostra MemoryCompression True depois de reiniciar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SysMain",
+        "Name": "Start",
+        "Value": 2,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-GPU-DEDICADA",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Jogo na placa de vídeo dedicada",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "Mesma opção de Configurações > Tela > Gráficos (\"Alto desempenho\"). Só faz diferença em PCs com duas placas de vídeo.",
+    "ComoMedir": "Gerenciador de Tarefas > Desempenho: o jogo aparece usando a GPU dedicada; FPS com a opção [2].",
+    "Itens": [
+      {
+        "Path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
+        "Name": "*",
+        "Type": "String",
+        "Valores": [
+          "GpuPreference=2;"
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "JOG-PRIORIDADE-PERMANENTE",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Jogos",
+    "Titulo": "Prioridade de CPU do jogo (permanente)",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "O Windows abre o jogo escolhido com prioridade Acima do normal (6) ou Alta (3). Ajuda com CPU fraca e muitos programas abertos; nunca Tempo Real.",
+    "ComoMedir": "FPS 1% low com a opção [2], com os programas de costume abertos.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\*\\PerfOptions",
+        "Name": "CpuPriorityClass",
+        "Type": "DWord",
+        "Valores": [
+          6,
+          3
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-MSI",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Modo MSI da placa de vídeo",
+    "Nivel": "Experimental",
+    "BuildMinimo": 0,
+    "Justificativa": "Interrupções por mensagem (MSI) reduzem um pouco a latência. Placas NVIDIA recentes e AMD já vêm com ele ligado; em placas antigas pode deixar a tela preta.",
+    "ComoMedir": "LatencyMon ou frametime com a opção [2], antes e depois de reiniciar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\*\\Device Parameters\\Interrupt Management\\MessageSignaledInterruptProperties",
+        "Name": "MSISupported",
+        "Type": "DWord",
+        "Valores": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-PRIORIDADE-PRIMEIRO-PLANO",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Prioridade para o programa em primeiro plano (0x26)",
+    "Nivel": "Dependente",
+    "BuildMinimo": 0,
+    "Justificativa": "Corrige PCs configurados como servidor (0x18, que prioriza serviços). No padrão do Windows (2) o ganho é pequeno.",
+    "ComoMedir": "Frametime com a opção [2] com programas em segundo plano abertos.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl",
+        "Name": "Win32PrioritySeparation",
+        "Value": 38,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-TIMER-GLOBAL",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Resolução de timer global (Windows 11)",
+    "Nivel": "Experimental",
+    "BuildMinimo": 22000,
+    "Justificativa": "Volta o comportamento de timer do Windows 10 para todos os programas. Ajuda alguns jogos antigos e limitadores de FPS externos; gasta um pouco mais de bateria.",
+    "ComoMedir": "Estabilidade do frametime com a opção [2] usando um limitador de FPS.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel",
+        "Name": "GlobalTimerResolutionRequests",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-POWER-THROTTLING",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Power Throttling desligado no sistema todo",
+    "Nivel": "Experimental",
+    "BuildMinimo": 0,
+    "Justificativa": "Impede o Windows de reduzir a velocidade de programas que ele julga estar em segundo plano. Gasta mais energia; o Modo Sessão já faz isso só para o jogo.",
+    "ComoMedir": "FPS de programas de captura (OBS, Discord) junto com o jogo, antes e depois.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling",
+        "Name": "PowerThrottlingOff",
+        "Value": 1,
+        "Type": "DWord"
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-HAGS",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Agendamento de GPU por hardware (HAGS)",
+    "Nivel": "Dependente",
+    "BuildMinimo": 19041,
+    "Justificativa": "Pode melhorar, piorar ou não mudar o FPS conforme a placa, o driver e o jogo; exigido pela geração de quadros (DLSS 3). Só é oferecido quando o driver suporta.",
+    "ComoMedir": "FPS médio e 1% low com a opção [2], antes e depois de reiniciar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+        "Name": "HwSchMode",
+        "Type": "DWord",
+        "Valores": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "JOG-AV-MMCSS",
+    "Scripts": [
+      "Otimizar-Jogos"
+    ],
+    "Categoria": "Avançado",
+    "Titulo": "Perfil multimídia para jogos (MMCSS)",
+    "Nivel": "Experimental",
+    "BuildMinimo": 0,
+    "Justificativa": "Só afeta jogos que se registram no agendador multimídia (poucos). Sem ganho de FPS comprovado; sem limite de rede pode aumentar o uso de CPU com áudio ou vídeo tocando.",
+    "ComoMedir": "FPS médio e 1% low com a opção [2], antes e depois de reiniciar.",
+    "Itens": [
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+        "Name": "SystemResponsiveness",
+        "Value": 10,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+        "Name": "NetworkThrottlingIndex",
+        "Value": 4294967295,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games",
+        "Name": "GPU Priority",
+        "Value": 8,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games",
+        "Name": "Priority",
+        "Value": 6,
+        "Type": "DWord"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games",
+        "Name": "Scheduling Category",
+        "Value": "High",
+        "Type": "String"
+      },
+      {
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games",
+        "Name": "SFIO Priority",
+        "Value": "High",
+        "Type": "String"
+      }
+    ]
+  }
+]

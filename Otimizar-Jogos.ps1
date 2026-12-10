@@ -93,7 +93,8 @@ if (-not (Test-Path -LiteralPath $moduloComum)) {
     exit 1
 }
 Import-Module $moduloComum -Force -DisableNameChecking
-Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular
+Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular `
+    -Origem 'Otimizar-Jogos'
 $Script:BackupOk = (Import-Backup) -or $Simular
 if (-not $Script:BackupOk) {
     # O KitComum bloqueia toda alteração enquanto o backup existente estiver ilegível
@@ -200,7 +201,7 @@ function Set-OpcaoDirectX([string]$Chave, [string]$Valor) {
     }
     $pares[$Chave] = $Valor
     $novo = (($pares.Keys | ForEach-Object { "$_=$($pares[$_])" }) -join ';') + ';'
-    Set-Reg $caminho 'DirectXUserGlobalSettings' $novo 'String'
+    Set-Reg $caminho 'DirectXUserGlobalSettings' $novo 'String' -Ajuste 'JOG-JANELA-OTIMIZADA'
 }
 
 function New-PontoRestauracao {
@@ -993,7 +994,7 @@ function Set-PerfilRam {
             # A compressão de memória depende do serviço SysMain
             $chaveSysMain = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysMain'
             if ((Get-Reg $chaveSysMain 'Start') -eq 4) {
-                Set-Reg $chaveSysMain 'Start' 2
+                Set-Reg $chaveSysMain 'Start' 2 -Ajuste 'JOG-SYSMAIN-RELIGAR'
                 if (-not $Simular) { Start-Service -Name SysMain -ErrorAction SilentlyContinue }
                 Write-Log '  + SysMain reativado (a compressão de memória depende dele)' 'OK'
             }
@@ -1020,34 +1021,33 @@ function Invoke-OtimizacoesJogo {
     New-PontoRestauracao
     Write-Log '[Jogos] Aplicando otimizações' 'TITULO'
 
-    # Modo de Jogo: o Windows prioriza o jogo e segura atualizações durante a partida
-    Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1
-    Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AllowAutoGameMode' 1
-    Write-Log '  + Modo de Jogo ativado' 'OK'
-
-    # Gravação em segundo plano consome GPU e disco o tempo todo
-    Set-Reg 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
-    Write-Log '  + Game DVR (gravação em segundo plano) desligado' 'OK'
+    # Modo de Jogo ligado e gravação em segundo plano (Game DVR) desligada.
+    # Valores e justificativas: Catalogo-Ajustes.json
+    if ((Invoke-AjustesCatalogo -Ids 'JOG-MODO-JOGO', 'JOG-GAMEDVR' -Pergunta 'Aplicar os ajustes para jogos acima?') -gt 0) {
+        Write-Log '  + Modo de Jogo ligado e Game DVR desligado' 'OK'
+    }
 
     # Agendador multimídia (MMCSS): fica no padrão do Windows. O perfil para jogos
     # é experimental e só é aplicado pelo [8] Avançado, com confirmação.
     Invoke-RevisaoAjustesAntigos
 
     # Otimizações para jogos em janela/sem borda (menos latência; Windows 11)
-    Set-OpcaoDirectX 'SwapEffectUpgradeEnable' '1'
-    Write-Log '  + Otimização de jogos em janela ativada' 'OK'
+    [void](Show-PreviaAjustes 'JOG-JANELA-OTIMIZADA')
+    if ((Get-BuildWindows) -lt 22000) {
+        Write-Log '  - Otimização de jogos em janela: exige Windows 11'
+    } elseif ((Get-Reg 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -match '(^|;)SwapEffectUpgradeEnable=1(;|$)') {
+        Write-Log '  - Otimização de jogos em janela já está ligada'
+    } elseif (Confirm-Acao 'Ligar a otimização de jogos em janela?' $true) {
+        Set-OpcaoDirectX 'SwapEffectUpgradeEnable' '1'
+        Write-Log '  + Otimização de jogos em janela ativada' 'OK'
+    }
 
     # Agendamento de GPU por hardware (HAGS): não é alterado aqui. O efeito depende da
     # placa, do driver e do jogo; o técnico testa pelo [8] Avançado medindo o FPS.
     Write-Log '  - Agendamento de GPU por hardware (HAGS) mantido como está (opcional no [8] Avançado)'
 
     # Aceleração do mouse ("Aprimorar precisão do ponteiro") atrapalha a mira
-    if (Confirm-Acao 'Desligar a aceleração do mouse (mira mais precisa em jogos de tiro)?' $true) {
-        Set-Reg 'HKCU:\Control Panel\Mouse' 'MouseSpeed' '0' 'String'
-        Set-Reg 'HKCU:\Control Panel\Mouse' 'MouseThreshold1' '0' 'String'
-        Set-Reg 'HKCU:\Control Panel\Mouse' 'MouseThreshold2' '0' 'String'
+    if ((Invoke-AjustesCatalogo -Ids 'JOG-MOUSE-SEM-ACELERACAO' -Pergunta 'Desligar a aceleração do mouse (mira mais precisa em jogos de tiro)?') -gt 0) {
         Write-Log '  + Aceleração do mouse desligada' 'OK'
     }
 
@@ -1089,7 +1089,8 @@ function Set-GpuDedicada {
     if (-not $caminho -or -not (Test-Path $caminho)) { Write-Host 'Arquivo não encontrado.' -ForegroundColor Red; return }
 
     # GpuPreference=2 = "Alto desempenho" em Configurações > Sistema > Tela > Elementos gráficos
-    Set-Reg 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' $caminho 'GpuPreference=2;' 'String'
+    [void](Show-PreviaAjustes 'JOG-GPU-DEDICADA')
+    Set-Reg 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' $caminho 'GpuPreference=2;' 'String' -Ajuste 'JOG-GPU-DEDICADA'
     $null = Save-Backup
     Write-Log "  + $(Split-Path $caminho -Leaf) vai usar a placa de vídeo de alto desempenho" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se ele tiver launcher, repita para o .exe do jogo (não só do launcher).' -ForegroundColor Gray
@@ -1488,6 +1489,7 @@ function Install-ModoAutomatico {
             Copy-Item -LiteralPath $PSCommandPath -Destination $Script:ScriptInstalado -Force -ErrorAction Stop
             # O script instalado precisa do módulo comum ao lado dele
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'KitComum.psm1') -Destination $Script:DataDir -Force -ErrorAction Stop
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Catalogo-Ajustes.json') -Destination $Script:DataDir -Force -ErrorAction Stop
         }
         if (-not (Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado })) {
             throw 'sem backup, a tarefa agendada não foi criada'
@@ -1517,6 +1519,7 @@ function Remove-ModoAutomatico {
     if ($PSCommandPath -ne $Script:ScriptInstalado) {
         Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $Script:DataDir 'KitComum.psm1') -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $Script:DataDir 'Catalogo-Ajustes.json') -Force -ErrorAction SilentlyContinue
     }
     Start-Sleep -Seconds 1
     Restore-SessaoPendente   # se a tarefa foi parada no meio de uma sessão, religa os serviços
@@ -1615,7 +1618,7 @@ function Set-PrioridadeJogo {
         }
         default { $valor = 6 }
     }
-    Set-Reg $chave 'CpuPriorityClass' $valor
+    Set-Reg $chave 'CpuPriorityClass' $valor -Ajuste 'JOG-PRIORIDADE-PERMANENTE'
     $null = Save-Backup
     Write-Log "  + $exe vai abrir sempre com prioridade $($nomes[$valor])" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se o jogo não abrir (raro, por anti-cheat), use [R] Restaurar.' -ForegroundColor Gray
@@ -1628,12 +1631,13 @@ function Set-ModoMsi {
     Write-Log '[Avançado] Modo MSI da placa de vídeo' 'TITULO'
     Write-Host 'O modo MSI muda como a placa de vídeo avisa o processador (interrupções): latência um pouco menor.'
     Write-Host 'Placas NVIDIA recentes e AMD normalmente já vêm com ele ligado. Ganho pequeno, exige reiniciar.' -ForegroundColor Yellow
+    [void](Show-PreviaAjustes 'JOG-AV-MSI')
     foreach ($g in Get-PlacasVideo) {
         $chave = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($g.PNPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
         if ((Get-Reg $chave 'MSISupported') -eq 1) { Write-Log "  - $($g.Name): modo MSI já está ligado"; continue }
         if (Confirm-Acao "Ligar o modo MSI em $($g.Name)?" $false) {
             New-PontoRestauracao
-            Set-Reg $chave 'MSISupported' 1
+            Set-Reg $chave 'MSISupported' 1 -Ajuste 'JOG-AV-MSI'
             Write-Log "  + $($g.Name): modo MSI ligado (vale após reiniciar)" 'OK'
             Write-Host '    Se a tela ficar preta ou o Windows travar ao reiniciar, entre no Modo de Segurança e use [R] Restaurar.' -ForegroundColor Gray
         }
@@ -1653,8 +1657,9 @@ function Set-PrioridadePrimeiroPlano {
         Write-Host 'O padrão do Windows (2) já favorece o programa em primeiro plano: o ganho aqui é pequeno.' -ForegroundColor Yellow
     }
     Write-Host '0x26 = fatias de tempo curtas e reforço máximo de prioridade para a janela ativa (o jogo).'
+    [void](Show-PreviaAjustes 'JOG-AV-PRIORIDADE-PRIMEIRO-PLANO')
     if (Confirm-Acao 'Aplicar 0x26?' ($atual -eq 0x18)) {
-        Set-Reg $chave 'Win32PrioritySeparation' 0x26
+        Set-Reg $chave 'Win32PrioritySeparation' 0x26 -Ajuste 'JOG-AV-PRIORIDADE-PRIMEIRO-PLANO'
         $null = Save-Backup
         Write-Log '  + Win32PrioritySeparation = 0x26' 'OK'
     }
@@ -1670,8 +1675,9 @@ function Set-TimerGlobal {
     Write-Host 'Ganho pequeno; no notebook gasta um pouco mais de bateria.' -ForegroundColor Yellow
     $chave = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
     if ((Get-Reg $chave 'GlobalTimerResolutionRequests') -eq 1) { Write-Log '  - Já está ativado.'; return }
+    [void](Show-PreviaAjustes 'JOG-AV-TIMER-GLOBAL')
     if (Confirm-Acao 'Ativar?' $false) {
-        Set-Reg $chave 'GlobalTimerResolutionRequests' 1
+        Set-Reg $chave 'GlobalTimerResolutionRequests' 1 -Ajuste 'JOG-AV-TIMER-GLOBAL'
         $null = Save-Backup
         Write-Log '  + Resolução de timer global ativada (vale após reiniciar)' 'OK'
     }
@@ -1684,8 +1690,9 @@ function Set-SemPowerThrottling {
     if (Test-Notebook) { Write-Host 'Notebook: desligar para o sistema todo gasta mais bateria.' -ForegroundColor Yellow }
     $chave = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
     if ((Get-Reg $chave 'PowerThrottlingOff') -eq 1) { Write-Log '  - Já está desligado.'; return }
+    [void](Show-PreviaAjustes 'JOG-AV-POWER-THROTTLING')
     if (Confirm-Acao 'Desligar o Power Throttling para todo o sistema?' $false) {
-        Set-Reg $chave 'PowerThrottlingOff' 1
+        Set-Reg $chave 'PowerThrottlingOff' 1 -Ajuste 'JOG-AV-POWER-THROTTLING'
         $null = Save-Backup
         Write-Log '  + Power Throttling desligado (vale após reiniciar)' 'OK'
     }
@@ -1719,6 +1726,7 @@ function Set-AgendamentoGpu {
     $atual = Get-Reg $chave 'HwSchMode'
     $textoAtual = switch ($atual) { 2 { 'ligado' } 1 { 'desligado' } default { 'padrão do driver' } }
     Write-Host "Estado atual: $textoAtual"
+    [void](Show-PreviaAjustes 'JOG-AV-HAGS')
     Write-Host 'O HAGS pode melhorar, piorar ou não mudar o FPS: depende da placa, do driver e do jogo.'
     Write-Host 'Também é exigido pelo DLSS 3 (geração de quadros). Meça com a opção [2] antes e depois.' -ForegroundColor Yellow
     Write-Host 'Verificando o suporte do driver (pode levar até 30 s)...' -ForegroundColor Gray
@@ -1730,14 +1738,14 @@ function Set-AgendamentoGpu {
     }
     if ($atual -eq 2) {
         if (Confirm-Acao 'Desligar o HAGS? (exige reiniciar)' $false) {
-            Set-Reg $chave 'HwSchMode' 1
+            Set-Reg $chave 'HwSchMode' 1 -Ajuste 'JOG-AV-HAGS'
             $null = Save-Backup
             Write-Log '  + HAGS desligado (vale após reiniciar)' 'OK'
         }
     } else {
         if ($suporte -eq 'NaoSuportado') { return }
         if (Confirm-Acao 'Ligar o HAGS? (exige reiniciar)' $false) {
-            Set-Reg $chave 'HwSchMode' 2
+            Set-Reg $chave 'HwSchMode' 2 -Ajuste 'JOG-AV-HAGS'
             $null = Save-Backup
             Write-Log '  + HAGS ligado (vale após reiniciar). Meça o FPS de novo para confirmar o efeito.' 'OK'
         }
@@ -1832,13 +1840,14 @@ function Set-PerfilMultimidia {
         }
         return
     }
+    [void](Show-PreviaAjustes 'JOG-AV-MMCSS')
     if (Confirm-Acao 'Aplicar o perfil EXPERIMENTAL (pode ser desfeito aqui ou no [R])?' $false) {
-        Set-Reg $mm 'SystemResponsiveness' 10
-        Set-Reg $mm 'NetworkThrottlingIndex' 0xffffffff
-        Set-Reg $games 'GPU Priority' 8
-        Set-Reg $games 'Priority' 6
-        Set-Reg $games 'Scheduling Category' 'High' 'String'
-        Set-Reg $games 'SFIO Priority' 'High' 'String'
+        Set-Reg $mm 'SystemResponsiveness' 10 -Ajuste 'JOG-AV-MMCSS'
+        Set-Reg $mm 'NetworkThrottlingIndex' 0xffffffff -Ajuste 'JOG-AV-MMCSS'
+        Set-Reg $games 'GPU Priority' 8 -Ajuste 'JOG-AV-MMCSS'
+        Set-Reg $games 'Priority' 6 -Ajuste 'JOG-AV-MMCSS'
+        Set-Reg $games 'Scheduling Category' 'High' 'String' -Ajuste 'JOG-AV-MMCSS'
+        Set-Reg $games 'SFIO Priority' 'High' 'String' -Ajuste 'JOG-AV-MMCSS'
         Save-AjustesExperimentaisAtivos @($ativos + $itens)
         $null = Save-Backup
         Write-Log '  + Perfil multimídia experimental aplicado (vale após reiniciar). Meça o FPS para comparar.' 'OK'
@@ -1874,7 +1883,8 @@ function Show-MenuAvancado {
 # ---------------------------------------------------------------------------
 # [R] Restaurar
 # ---------------------------------------------------------------------------
-function Invoke-Restaurar {
+# Sem parâmetros restaura tudo; -Categoria ou -Grupo restauram só parte (menu [R])
+function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
     Write-Log '[Restaurar] Revertendo as otimizações para jogos' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) { Write-Log 'Nenhum backup encontrado.' 'AVISO'; return }
     # Desfaz UMA entrada; qualquer problema lança erro e o item conta como falha
@@ -1902,11 +1912,17 @@ function Invoke-Restaurar {
             default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado'
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado' -Categoria $Categoria -Grupo $Grupo
     if ($r.Completo) {
-        # Os ajustes experimentais voltaram ao original junto com o backup
-        Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
-        Write-Log "Restaurado ($($r.Total) itens). Reinicie o computador." 'OK'
+        if (-not ($Categoria -or $Grupo)) {
+            # Os ajustes experimentais voltaram ao original junto com o backup
+            Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
+            Write-Log "Restaurado ($($r.Total) itens). Reinicie o computador." 'OK'
+        } elseif (-not @(Get-EntradasBackup | Where-Object { $_.Ajuste -eq 'JOG-AV-MMCSS' }).Count) {
+            # O perfil MMCSS experimental saiu do backup: deixa de constar como ativo
+            $mmcss = 'SystemResponsiveness', 'NetworkThrottlingIndex', 'GPU Priority', 'Priority', 'Scheduling Category', 'SFIO Priority'
+            Save-AjustesExperimentaisAtivos @(Get-AjustesExperimentaisAtivos | Where-Object { $mmcss -notcontains $_ })
+        }
     }
 }
 
@@ -1969,7 +1985,11 @@ do {
         '7' { Show-Historico }
         '8' { Show-MenuAvancado }
         '9' { Show-MenuAutomatico }
-        'R' { if (Confirm-Acao 'Restaurar as configurações alteradas por este script?' $false) { Invoke-Restaurar } }
+        'R' {
+            # Tudo, por categoria, por item ou ver o diário de alterações
+            $escolha = Select-FiltroRestauracao
+            if ($null -ne $escolha) { Invoke-Restaurar @escolha }
+        }
         '0' { break }
         default { Write-Host 'Opção inválida.' -ForegroundColor Red }
     }

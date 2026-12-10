@@ -101,7 +101,7 @@ if (-not (Test-Path -LiteralPath $moduloComum)) {
 }
 Import-Module $moduloComum -Force -DisableNameChecking
 Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile `
-    -Simular:$Simular -NaoInterativo:$Script:NaoInterativo
+    -Simular:$Simular -NaoInterativo:$Script:NaoInterativo -Origem 'Otimizar-Windows'
 
 # ---------------------------------------------------------------------------
 # Listas configuráveis
@@ -372,27 +372,11 @@ function Invoke-Servicos {
 
 function Invoke-Privacidade {
     Write-Log '[Privacidade] Reduzindo telemetria e coleta de dados' 'TITULO'
-    $dc = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
-    Set-Reg $dc 'AllowTelemetry' 0
-    Set-Reg $dc 'DoNotShowFeedbackNotifications' 1
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo' 'DisabledByGroupPolicy' 1
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled' 0
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' 'TailoredExperiencesWithDiagnosticDataEnabled' 0
-    Set-Reg 'HKCU:\Software\Microsoft\Siuf\Rules' 'NumberOfSIUFInPeriod' 0
-
-    # Histórico de atividades
-    $sys = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
-    Set-Reg $sys 'EnableActivityFeed' 0
-    Set-Reg $sys 'PublishUserActivities' 0
-    Set-Reg $sys 'UploadUserActivities' 0
-
-    # Relatório de erros do Windows
-    Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' 'Disabled' 1
-
-    # Recall / análise de dados por IA (Windows 11 24H2+)
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1
-    Set-Reg 'HKCU:\Software\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1
-    Write-Log '  + Políticas de privacidade aplicadas' 'OK'
+    # Valores, justificativas e build mínimo de cada item: Catalogo-Ajustes.json
+    $ids = 'WIN-PRIV-TELEMETRIA', 'WIN-PRIV-PUBLICIDADE', 'WIN-PRIV-ATIVIDADES', 'WIN-PRIV-RELATORIO-ERROS', 'WIN-PRIV-RECALL'
+    if ((Invoke-AjustesCatalogo -Ids $ids -Pergunta 'Aplicar os ajustes de privacidade acima?') -gt 0) {
+        Write-Log '  + Políticas de privacidade aplicadas' 'OK'
+    }
 
     Write-Log '[Privacidade] Desativando tarefas agendadas de telemetria' 'TITULO'
     foreach ($tarefa in $Script:TarefasDesativar) { Disable-Tarefa $tarefa }
@@ -401,56 +385,25 @@ function Invoke-Privacidade {
 function Invoke-RecursosExtras {
     Write-Log '[Recursos] Desativando Widgets, Copilot, Bing, dicas e anúncios' 'TITULO'
 
-    # Widgets / Notícias e interesses
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' 'AllowNewsAndInterests' 0
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' 'EnableFeeds' 0
-
-    # Copilot
-    Set-Reg 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1
-
-    # Cortana e resultados do Bing no menu Iniciar
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' 'AllowCortana' 0
-    Set-Reg 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' 'DisableSearchBoxSuggestions' 1
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'BingSearchEnabled' 0
-
-    # Instalação silenciosa de apps sugeridos, dicas e anúncios
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' 'DisableWindowsConsumerFeatures' 1
-    $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-    foreach ($valor in @(
-            'SilentInstalledAppsEnabled', 'SystemPaneSuggestionsEnabled', 'SoftLandingEnabled',
-            'PreInstalledAppsEnabled', 'OemPreInstalledAppsEnabled', 'SubscribedContent-338388Enabled',
-            'SubscribedContent-338389Enabled', 'SubscribedContent-338393Enabled',
-            'SubscribedContent-353694Enabled', 'SubscribedContent-353696Enabled')) {
-        Set-Reg $cdm $valor 0
+    $ids = 'WIN-REC-WIDGETS', 'WIN-REC-COPILOT', 'WIN-REC-BUSCA-WEB', 'WIN-REC-SUGESTOES', 'WIN-REC-EDGE-SEGUNDO-PLANO'
+    if ((Invoke-AjustesCatalogo -Ids $ids -Pergunta 'Desativar os recursos acima?') -gt 0) {
+        Write-Log '  + Recursos desnecessários desativados' 'OK'
     }
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'ShowSyncProviderNotifications' 0
-
-    # Microsoft Edge: impede que fique rodando em segundo plano após ser fechado
-    $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
-    Set-Reg $edge 'StartupBoostEnabled' 0
-    Set-Reg $edge 'BackgroundModeEnabled' 0
-    Write-Log '  + Recursos desnecessários desativados' 'OK'
 }
 
 function Invoke-AppsSegundoPlano {
     Write-Log '[Segundo plano] Bloqueando apps da Store em segundo plano' 'TITULO'
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled' 1
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' 'BackgroundAppGlobalToggle' 0
-    Write-Log '  + Apps em segundo plano bloqueados (podem ser liberados individualmente em Configurações)' 'OK'
+    if ((Invoke-AjustesCatalogo -Ids 'WIN-SEG-APPS-SEGUNDO-PLANO' -Pergunta 'Bloquear os apps da Store em segundo plano?') -gt 0) {
+        Write-Log '  + Apps em segundo plano bloqueados (podem ser liberados individualmente em Configurações)' 'OK'
+    }
 }
 
 function Invoke-EfeitosVisuais {
     Write-Log '[Visual] Ajustando efeitos visuais para desempenho' 'TITULO'
-    # 3 = personalizado. Mantém a suavização de fontes e as miniaturas.
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting' 3
-    Set-Reg 'HKCU:\Control Panel\Desktop' 'UserPreferencesMask' ([byte[]](0x90, 0x12, 0x03, 0x80, 0x10, 0x00, 0x00, 0x00)) 'Binary'
-    Set-Reg 'HKCU:\Control Panel\Desktop' 'MenuShowDelay' '100' 'String'
-    Set-Reg 'HKCU:\Control Panel\Desktop\WindowMetrics' 'MinAnimate' '0' 'String'
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'TaskbarAnimations' 0
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\DWM' 'EnableAeroPeek' 0
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'EnableTransparency' 0
-    Write-Log '  + Animações e transparência desativadas' 'OK'
+    # Mantém a suavização de fontes e as miniaturas (detalhes no catálogo)
+    if ((Invoke-AjustesCatalogo -Ids 'WIN-VIS-EFEITOS' -Pergunta 'Desligar as animações e a transparência?') -gt 0) {
+        Write-Log '  + Animações e transparência desativadas' 'OK'
+    }
 }
 
 function Invoke-Desempenho {
@@ -461,14 +414,10 @@ function Invoke-Desempenho {
     # se o PC ainda estiver com o valor do kit, oferece voltar ao original.
     Invoke-RevisaoAjustesAntigos
 
-    # Remove o atraso artificial dos programas de inicialização
-    Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize' 'StartupDelayInMSec' 0
-
-    # Game DVR (gravação em segundo plano) desligado; Modo de Jogo mantido
-    Set-Reg 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0
-    Set-Reg 'HKCU:\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 1
-    Write-Log '  + Atraso de inicialização e Game DVR ajustados' 'OK'
+    # Atraso artificial dos programas de inicialização; Game DVR desligado e Modo de Jogo mantido
+    if ((Invoke-AjustesCatalogo -Ids 'WIN-DES-ATRASO-INICIALIZACAO', 'WIN-DES-GAMEDVR' -Pergunta 'Aplicar os ajustes de desempenho acima?') -gt 0) {
+        Write-Log '  + Atraso de inicialização e Game DVR ajustados' 'OK'
+    }
 
     # Plano de energia
     $notebook = [bool](Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
@@ -572,12 +521,12 @@ function Invoke-OtimizacaoDisco {
     # Não grava a data de "último acesso" a cada arquivo lido (menos escrita no disco)
     Set-ValorFsutil 'disablelastaccess' 1
     # Windows Update baixa atualizações só da Microsoft/rede local (não envia para a internet)
-    Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' 'DODownloadMode' 1
-    Write-Log '  + Registro de último acesso e envio P2P de atualizações desativados' 'OK'
+    [void](Invoke-AjustesCatalogo -Ids 'WIN-DISCO-ENTREGA-OTIMIZADA' -Pergunta 'Limitar o envio de atualizações à rede local?')
+    Write-Log '  + Registro de último acesso ajustado' 'OK'
 
     if ($tipo -eq 'HDD') {
         # Prefetch/SysMain ajudam MUITO em HD: carregam os programas mais usados antes.
-        Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' 'EnablePrefetcher' 3
+        [void](Invoke-AjustesCatalogo -Ids 'WIN-DISCO-PREFETCH-HD' -Pergunta 'Manter o Prefetch ligado (padrão do Windows, acelera o HD)?')
         $caminho = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysMain'
         $inicio = (Get-ItemProperty -Path $caminho -Name Start -ErrorAction SilentlyContinue).Start
         if ($inicio -eq 4 -and -not $Simular -and (Backup-ValorRegistro $caminho 'Start')) {
@@ -664,7 +613,8 @@ function Invoke-Recomendado {
 # ---------------------------------------------------------------------------
 # Restauração
 # ---------------------------------------------------------------------------
-function Invoke-Restaurar {
+# Sem parâmetros restaura tudo; -Categoria ou -Grupo restauram só parte (menu [R])
+function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
     Write-Log '[Restaurar] Revertendo alterações' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) {
         Write-Log 'Nenhum backup encontrado. Nada para restaurar.' 'AVISO'
@@ -698,8 +648,8 @@ function Invoke-Restaurar {
             default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado'
-    if ($r.Completo) {
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado' -Categoria $Categoria -Grupo $Grupo
+    if ($r.Completo -and -not ($Categoria -or $Grupo)) {
         Write-Log "Configurações originais restauradas ($($r.Total) itens). Reinicie o computador." 'OK'
     }
 }
@@ -796,7 +746,9 @@ do {
         '10' { Invoke-ComPontoRestauracao { Invoke-RemoverBloatware } }
         '11' { Show-Inicializacao }
         'R'  {
-            if (Confirm-Acao 'Restaurar todas as configurações alteradas por este script?' $false) { Invoke-Restaurar }
+            # Tudo, por categoria, por item ou ver o diário de alterações
+            $escolha = Select-FiltroRestauracao
+            if ($null -ne $escolha) { Invoke-Restaurar @escolha }
         }
         '0'  { break }
         default { Write-Host 'Opção inválida.' -ForegroundColor Red }
