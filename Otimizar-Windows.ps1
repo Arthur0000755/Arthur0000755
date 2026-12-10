@@ -671,37 +671,37 @@ function Invoke-Restaurar {
         Write-Log 'Você ainda pode usar o Ponto de Restauração "Antes do Otimizador Windows" (rstrui.exe).'
         return
     }
-    $entradas = @(Read-ListaJson $Script:BackupFile)
-    [array]::Reverse($entradas)
-    $tiposServico = @{ 2 = 'Automatic'; 3 = 'Manual'; 4 = 'Disabled' }
-
-    foreach ($e in $entradas) {
-        try {
-            switch ($e.Kind) {
-                { $_ -in 'Registry', 'RegKeyCriada' } {
-                    [void](Restore-EntradaRegistro $e)
-                    # Serviço: aplica também no gerenciador de serviços
-                    if ($e.Kind -eq 'Registry' -and $e.Existed -and $e.Name -eq 'Start' -and
-                        $e.Path -match 'Services\\([^\\]+)$' -and $tiposServico.ContainsKey([int]$e.Value)) {
-                        Set-Service -Name $Matches[1] -StartupType $tiposServico[[int]$e.Value] -ErrorAction SilentlyContinue
-                    }
-                }
-                'Task' {
-                    Enable-ScheduledTask -TaskPath $e.Path -TaskName $e.Name -ErrorAction Stop | Out-Null
-                }
-                'PowerPlan' {
-                    & powercfg.exe /setactive $e.Value
-                }
-                'Fsutil' {
-                    & fsutil.exe behavior set $e.Name $e.Value | Out-Null
+    # Desfaz UMA entrada; qualquer problema lança erro e o item conta como falha
+    $restaurar = {
+        param($e)
+        $tiposServico = @{ 2 = 'Automatic'; 3 = 'Manual'; 4 = 'Disabled' }
+        switch ($e.Kind) {
+            { $_ -in 'Registry', 'RegKeyCriada' } {
+                [void](Restore-EntradaRegistro $e)
+                # Serviço: aplica também no gerenciador de serviços
+                if ($e.Kind -eq 'Registry' -and $e.Existed -and $e.Name -eq 'Start' -and
+                    $e.Path -match 'Services\\([^\\]+)$' -and $tiposServico.ContainsKey([int]$e.Value)) {
+                    Set-Service -Name $Matches[1] -StartupType $tiposServico[[int]$e.Value] -ErrorAction SilentlyContinue
                 }
             }
-        } catch {
-            Write-Log "  ! $($e.Kind) $($e.Path)\$($e.Name): $($_.Exception.Message)" 'AVISO'
+            'Task' {
+                Enable-ScheduledTask -TaskPath $e.Path -TaskName $e.Name -ErrorAction Stop | Out-Null
+            }
+            'PowerPlan' {
+                & powercfg.exe /setactive $e.Value | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "powercfg terminou com o código $LASTEXITCODE" }
+            }
+            'Fsutil' {
+                & fsutil.exe behavior set $e.Name $e.Value | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "fsutil terminou com o código $LASTEXITCODE" }
+            }
+            default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    Move-BackupParaHistorico 'backup-restaurado'
-    Write-Log "Configurações originais restauradas ($($entradas.Count) itens). Reinicie o computador." 'OK'
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado'
+    if ($r.Completo) {
+        Write-Log "Configurações originais restauradas ($($r.Total) itens). Reinicie o computador." 'OK'
+    }
 }
 
 # ---------------------------------------------------------------------------

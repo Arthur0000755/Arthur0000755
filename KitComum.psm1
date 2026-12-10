@@ -190,6 +190,59 @@ function Move-BackupParaHistorico([string]$Prefixo) {
     $Script:Estado.Chaves = @{}
 }
 
+<#
+    Restaura as entradas do backup uma por uma, registrando cada resultado.
+      -Restaurar  scriptblock que desfaz UMA entrada (recebe a entrada em $args[0]);
+                  deve lançar erro se não conseguir
+      -Prefixo    nome do histórico (ex.: 'backup-restaurado')
+    Só arquiva o backup como restaurado quando TODOS os itens deram certo. Se algum
+    falhar, o arquivo de backup fica intacto para uma nova tentativa (restaurar de novo
+    um item que já voltou ao original não muda nada).
+    Grava um relatório item a item (relatorio-<Prefixo>-<data>.json) e devolve um
+    objeto com Total, Restaurados, Falhas e Completo.
+#>
+function Invoke-RestauracaoBackup {
+    param(
+        [Parameter(Mandatory)][scriptblock]$Restaurar,
+        [Parameter(Mandatory)][string]$Prefixo
+    )
+    $arquivo = $Script:Estado.BackupFile
+    $entradas = @(Read-ListaJson $arquivo)
+    [array]::Reverse($entradas)   # desfaz na ordem inversa da aplicação
+    $itens = New-Object System.Collections.ArrayList
+    foreach ($e in $entradas) {
+        $descricao = '{0} {1}\{2}' -f $e.Kind, $e.Path, $e.Name
+        try {
+            & $Restaurar $e
+            Write-Log "  + restaurado: $descricao" 'OK'
+            [void]$itens.Add([pscustomobject]@{ Item = $descricao; Situacao = 'Restaurado'; Erro = $null })
+        } catch {
+            Write-Log "  ! FALHOU: $descricao - $($_.Exception.Message)" 'ERRO'
+            [void]$itens.Add([pscustomobject]@{ Item = $descricao; Situacao = 'Falhou'; Erro = $_.Exception.Message })
+        }
+    }
+    $falhas = @($itens | Where-Object Situacao -eq 'Falhou').Count
+    $resultado = [pscustomobject]@{
+        Total       = $entradas.Count
+        Restaurados = $entradas.Count - $falhas
+        Falhas      = $falhas
+        Completo    = ($falhas -eq 0)
+        Relatorio   = Join-Path $Script:Estado.DataDir ('relatorio-{0}-{1:yyyyMMdd-HHmmss}.json' -f $Prefixo, (Get-Date))
+    }
+    try {
+        Write-ArquivoSeguro $resultado.Relatorio (ConvertTo-Json -InputObject $itens.ToArray() -Depth 3)
+    } catch {
+        Write-Log "  Não foi possível gravar o relatório da restauração: $($_.Exception.Message)" 'AVISO'
+    }
+    if ($resultado.Completo) {
+        Move-BackupParaHistorico $Prefixo
+    } else {
+        Write-Log ("Restauração INCOMPLETA: {0} de {1} itens restaurados, {2} falharam." -f $resultado.Restaurados, $resultado.Total, $falhas) 'ERRO'
+        Write-Log "O backup foi PRESERVADO em $arquivo. Corrija o problema e use o [R] Restaurar de novo." 'AVISO'
+    }
+    $resultado
+}
+
 # ---------------------------------------------------------------------------
 # Registro
 # ---------------------------------------------------------------------------
@@ -355,7 +408,7 @@ Export-ModuleMember -Function @(
     'Initialize-KitComum', 'Set-ArquivoLog', 'Write-Log', 'Confirm-Acao',
     'Expand-ListaJson', 'Read-ListaJson', 'Write-ArquivoSeguro',
     'Get-ChaveBackup', 'Import-Backup', 'Save-Backup', 'Add-Backup', 'Get-EntradaBackup', 'Get-EntradasBackup',
-    'Move-BackupParaHistorico',
+    'Move-BackupParaHistorico', 'Invoke-RestauracaoBackup',
     'Get-BuildWindows', 'Get-Reg', 'Get-ValorRegistroBruto', 'Test-ChaveVazia', 'ConvertTo-ValorRegistro',
     'Backup-ValorRegistro', 'Set-Reg', 'Restore-EntradaRegistro'
 )

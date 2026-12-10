@@ -1877,32 +1877,37 @@ function Show-MenuAvancado {
 function Invoke-Restaurar {
     Write-Log '[Restaurar] Revertendo as otimizações para jogos' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) { Write-Log 'Nenhum backup encontrado.' 'AVISO'; return }
-    $entradas = @(Read-ListaJson $Script:BackupFile)
-    [array]::Reverse($entradas)
-    foreach ($e in $entradas) {
-        try {
-            switch ($e.Kind) {
-                { $_ -in 'Registry', 'RegKeyCriada' } { [void](Restore-EntradaRegistro $e) }
-                'PowerPlan' { & powercfg.exe /setactive $e.Value }
-                'MMAgent' {
-                    if ($e.Value) { Enable-MMAgent -MemoryCompression -ErrorAction Stop }
-                    else { Disable-MMAgent -MemoryCompression -ErrorAction Stop }
-                }
-                'PageFile' {
-                    Get-CimInstance Win32_ComputerSystem |
-                        Set-CimInstance -Property @{ AutomaticManagedPagefile = [bool]$e.Value } -ErrorAction Stop
-                }
-                'DefenderExclusion' { Remove-MpPreference -ExclusionPath $e.Value -ErrorAction Stop }
-                'ScheduledTask' { Remove-ModoAutomatico }
+    # Desfaz UMA entrada; qualquer problema lança erro e o item conta como falha
+    $restaurar = {
+        param($e)
+        switch ($e.Kind) {
+            { $_ -in 'Registry', 'RegKeyCriada' } { [void](Restore-EntradaRegistro $e) }
+            'PowerPlan' {
+                & powercfg.exe /setactive $e.Value | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "powercfg terminou com o código $LASTEXITCODE" }
             }
-        } catch {
-            Write-Log "  ! $($e.Path)\$($e.Name): $($_.Exception.Message)" 'AVISO'
+            'MMAgent' {
+                if ($e.Value) { Enable-MMAgent -MemoryCompression -ErrorAction Stop }
+                else { Disable-MMAgent -MemoryCompression -ErrorAction Stop }
+            }
+            'PageFile' {
+                Get-CimInstance Win32_ComputerSystem |
+                    Set-CimInstance -Property @{ AutomaticManagedPagefile = [bool]$e.Value } -ErrorAction Stop
+            }
+            'DefenderExclusion' { Remove-MpPreference -ExclusionPath $e.Value -ErrorAction Stop }
+            'ScheduledTask' {
+                Remove-ModoAutomatico
+                if (-not $Simular -and (Get-TarefaAutomatica)) { throw 'a tarefa agendada do modo automático continua instalada' }
+            }
+            default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    # Os ajustes experimentais voltaram ao original junto com o backup
-    Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
-    Move-BackupParaHistorico 'backup-jogos-restaurado'
-    Write-Log "Restaurado ($($entradas.Count) itens). Reinicie o computador." 'OK'
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado'
+    if ($r.Completo) {
+        # Os ajustes experimentais voltaram ao original junto com o backup
+        Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
+        Write-Log "Restaurado ($($r.Total) itens). Reinicie o computador." 'OK'
+    }
 }
 
 # ---------------------------------------------------------------------------

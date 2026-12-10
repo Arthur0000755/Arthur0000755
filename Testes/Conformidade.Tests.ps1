@@ -217,6 +217,16 @@ Describe 'Conformidade: backup antes de alterar (E2)' -Tag 'Conformidade' {
         }
     }
 
+    It 'o [R] Restaurar só arquiva o backup quando todos os itens voltaram (Invoke-RestauracaoBackup)' {
+        foreach ($s in $script:Otimizadores) {
+            $texto = Get-TextoFuncoes $s @('Invoke-Restaurar')
+            $texto | Should -Match 'Invoke-RestauracaoBackup' -Because $s
+            $texto | Should -Not -Match 'Move-BackupParaHistorico' -Because "$s arquivaria o backup mesmo com falha"
+        }
+        @(Get-ChamadasComando 'KitComum.psm1' 'Move-BackupParaHistorico' | ForEach-Object { Get-FuncaoDoNo $_ }) |
+            Should -Be @('Invoke-RestauracaoBackup')
+    }
+
     It 'o resultado do backup é conferido antes das alterações que não são de registro' {
         foreach ($s in $script:Otimizadores) {
             foreach ($c in (Get-ChamadasComando $s 'Add-Backup')) {

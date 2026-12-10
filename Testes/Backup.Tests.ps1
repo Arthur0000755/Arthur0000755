@@ -136,6 +136,37 @@ Describe 'Backup e restauração com o <Script>' -Tag 'Windows' -ForEach @(
         @(Get-EntradasBackup).Count | Should -Be 0
     }
 
+    It 'com 1 de 3 itens falhando: restaura os outros, preserva o backup e permite nova tentativa' {
+        New-ItemProperty -Path $chave -Name 'A' -Value 1 -PropertyType DWord | Out-Null
+        New-ItemProperty -Path $chave -Name 'C' -Value 3 -PropertyType DWord | Out-Null
+        Set-Reg $chave 'A' 10
+        # Item B com o valor original corrompido no backup: não dá para restaurar
+        New-ItemProperty -Path $chave -Name 'B' -Value 20 -PropertyType DWord | Out-Null
+        Add-Backup @{ Kind = 'Registry'; Path = $chave; Name = 'B'; Existed = $true; Value = 'corrompido'; Type = 'DWord' } | Should -BeTrue
+        Set-Reg $chave 'C' 30
+        @(Get-EntradasBackup).Count | Should -Be 3
+        $hash = (Get-FileHash $script:BackupFile).Hash
+        if ($Script -eq 'Otimizar-Jogos.ps1') { '["Teste"]' | Set-Content $script:ExperimentaisFile }
+
+        Invoke-Restaurar
+
+        (Get-ItemProperty $chave).A | Should -Be 1
+        (Get-ItemProperty $chave).C | Should -Be 3
+        (Get-ItemProperty $chave).B | Should -Be 20
+        (Get-FileHash $script:BackupFile).Hash | Should -Be $hash
+        @(Get-ChildItem $script:DataDir -Filter $Prefixo | Where-Object Name -notmatch 'relatorio').Count | Should -Be 0
+        Get-Content $script:LogFile -Raw | Should -Match 'INCOMPLETA: 2 de 3'
+        Get-Content $script:LogFile -Raw | Should -Not -Match 'originais restauradas|Restaurado \('
+        if ($Script -eq 'Otimizar-Jogos.ps1') { Test-Path $script:ExperimentaisFile | Should -BeTrue }
+
+        # Nova tentativa: o backup continua lá e o resultado é o mesmo (nada se perde)
+        Restart-Script
+        @(Get-EntradasBackup).Count | Should -Be 3
+        Invoke-Restaurar
+        (Get-FileHash $script:BackupFile).Hash | Should -Be $hash
+        (Get-ItemProperty $chave).A | Should -Be 1
+    }
+
     It 'no modo simulação não grava nada nem cria backup' {
         Initialize-EstadoBackup $Arquivo -Simular
         Set-Reg $chave 'Simulado' 1

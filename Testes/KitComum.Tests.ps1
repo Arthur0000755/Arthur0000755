@@ -151,6 +151,61 @@ Describe 'KitComum: backup antes de alterar' -Tag 'Windows' {
     }
 }
 
+Describe 'KitComum: restauração com falha parcial' -Tag 'Windows' {
+    BeforeEach {
+        Initialize-Teste
+        foreach ($n in 'A', 'B', 'C') {
+            Add-Backup @{ Kind = 'Teste'; Path = 'item'; Name = $n; Value = "original-$n" } | Should -BeTrue
+        }
+        $script:HashOriginal = (Get-FileHash $script:BackupFile).Hash
+        # Falha só no item B
+        $script:ComFalha = { param($e) if ($e.Name -eq 'B') { throw 'falha simulada no item B' }; $script:Feitos += $e.Name }
+        $script:SemFalha = { param($e) $script:Feitos += $e.Name }
+        $script:Feitos = @()
+    }
+
+    It 'com 1 falha em 3 itens: restaura os outros 2, não arquiva e preserva o backup intacto' {
+        $r = Invoke-RestauracaoBackup -Restaurar $script:ComFalha -Prefixo 'backup-restaurado'
+        $r.Total | Should -Be 3
+        $r.Restaurados | Should -Be 2
+        $r.Falhas | Should -Be 1
+        $r.Completo | Should -BeFalse
+        ($script:Feitos | Sort-Object) -join ',' | Should -Be 'A,C'
+        # Backup original no mesmo lugar, byte a byte, e nada arquivado como restaurado
+        (Get-FileHash $script:BackupFile).Hash | Should -Be $script:HashOriginal
+        @(Get-ChildItem $script:DataDir -Filter 'backup-restaurado-2*.json').Count | Should -Be 0
+        @(Get-EntradasBackup).Count | Should -Be 3
+    }
+
+    It 'registra cada item: os restaurados e o que falhou (log e relatório)' {
+        $r = Invoke-RestauracaoBackup -Restaurar $script:ComFalha -Prefixo 'backup-restaurado'
+        $log = Get-Content $script:LogFile -Raw
+        $log | Should -Match 'restaurado: Teste item\\A'
+        $log | Should -Match 'restaurado: Teste item\\C'
+        $log | Should -Match 'FALHOU: Teste item\\B - falha simulada no item B'
+        $log | Should -Match 'INCOMPLETA: 2 de 3'
+        $log | Should -Match 'PRESERVADO'
+        $relatorio = @(Read-ListaJson $r.Relatorio)
+        $relatorio.Count | Should -Be 3
+        @($relatorio | Where-Object Situacao -eq 'Restaurado').Count | Should -Be 2
+        ($relatorio | Where-Object Situacao -eq 'Falhou').Item | Should -Be 'Teste item\B'
+    }
+
+    It 'permite tentar de novo: quando tudo dá certo, arquiva o backup original completo' {
+        [void](Invoke-RestauracaoBackup -Restaurar $script:ComFalha -Prefixo 'backup-restaurado')
+        $script:Feitos = @()
+        $r = Invoke-RestauracaoBackup -Restaurar $script:SemFalha -Prefixo 'backup-restaurado'
+        $r.Completo | Should -BeTrue
+        $r.Restaurados | Should -Be 3
+        @($script:Feitos).Count | Should -Be 3
+        Test-Path $script:BackupFile | Should -BeFalse
+        $arquivado = @(Get-ChildItem $script:DataDir -Filter 'backup-restaurado-2*.json')
+        $arquivado.Count | Should -Be 1
+        (Get-FileHash $arquivado[0].FullName).Hash | Should -Be $script:HashOriginal
+        @(Get-EntradasBackup).Count | Should -Be 0
+    }
+}
+
 Describe 'KitComum: restauração de cada tipo de valor' -Tag 'Windows' -ForEach @(
     @{ Tipo = 'QWord'; Original = [long]5000000000; Novo = [long]1 }
     @{ Tipo = 'ExpandString'; Original = '%SystemRoot%\original'; Novo = '%SystemRoot%\novo' }
