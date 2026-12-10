@@ -75,7 +75,7 @@ Passo a passo no `Otimizar-Jogos.ps1`:
    - Hardware e configuração: monitor rodando em 60 Hz sendo de 144 Hz, memória sem XMP/EXPO, um pente só (single channel), Resizable BAR desligado e driver de vídeo antigo.
    - Notebook: rodando na bateria ou jogando na placa integrada.
    - Disco e Windows: jogos instalados em HD mecânico, memória virtual desativada e Windows priorizando "serviços em segundo plano".
-2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
+2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. No fim, também mostra o **frametime** (médio, o tempo em que ficam 99% dos quadros e a variação). A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
    - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
 3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e a **verificação da memória** (veja abaixo). O agendador multimídia (MMCSS) e o HAGS ficam como estão; os dois são opcionais no [8] Avançado.
 4. **[9] Modo automático**: ativa a sessão de jogo sozinha sempre que um jogo abrir (veja abaixo).
@@ -218,13 +218,53 @@ São duas coisas diferentes, e o kit não mistura as duas:
 |---|---|---|
 | **O que responde** | O ajuste foi gravado certo, tem backup e volta ao original? | O PC ficou mais rápido para *este* cliente? |
 | **De onde vem** | Testes automáticos (CI), prévia, log, diário de alterações, documentação da Microsoft citada no catálogo | **Só** de medição no próprio PC, antes e depois, nas mesmas condições |
-| **Exemplos** | `KitComum.Tests`, `Backup.Tests`, `Conformidade.Tests`; "valor atual → novo" na prévia; `diario-alteracoes.json` | FPS médio, 1% low e frametime pela opção [2] do Otimizar-Jogos; para os outros ajustes, a coluna *Como medir* do catálogo |
+| **Exemplos** | `KitComum.Tests`, `Backup.Tests`, `Conformidade.Tests`; "valor atual → novo" na prévia; `diario-alteracoes.json` | FPS médio, 1% low e frametime pela opção [2] do Otimizar-Jogos; consumo em repouso e tempo de boot pela medição do sistema (veja *Medição antes e depois*); para os outros ajustes, a coluna *Como medir* do catálogo |
 | **O que NÃO prova** | Que o PC ficou mais rápido | Que o ajuste é seguro ou reversível (isso é a outra coluna) |
 
 - Os testes do CI rodam numa chave de teste do registro, num Windows Server. Eles provam a lógica (validação, backup, restauração), **não** medem desempenho.
 - O nível **Comprovado** do catálogo é sobre o efeito técnico (ex.: "a política desliga o Copilot"), não sobre velocidade.
 - Um ganho só deve ser dito ao cliente com a medição de antes e depois do PC dele. Sem medição, o certo é dizer que **não foi medido**. Medição feita com o jogo, a resolução ou os programas abertos diferentes não serve de comparação.
-- O kit não inventa nem estima números: o histórico de FPS (`fps-historico.json`) só guarda o que foi medido.
+- O kit não inventa nem estima números: o histórico de FPS (`fps-historico.json`) e o de medições do sistema (`medicoes-sistema.json`) só guardam o que foi medido; o resto aparece como **indisponível**.
+
+## Medição antes e depois
+
+São duas medições, e as duas só guardam o que foi medido de verdade.
+
+**Jogo: [2] Medir FPS** (`Otimizar-Jogos.ps1`), com o PresentMon. Grava em `fps-historico.json`:
+
+| Métrica | O que é |
+|---|---|
+| FPS médio | Quadros por segundo na medição (os 5 s iniciais ficam de fora) |
+| 1% low | FPS médio dos 1% quadros mais lentos |
+| Frametime médio | Tempo médio entre quadros, em ms |
+| Frametime 99% | 99% dos quadros saíram em até esse tempo (ms) |
+| Variação | Desvio padrão do frametime (ms). Menor = imagem mais constante |
+| Latência de entrada | **Indisponível**: exige equipamento ou ferramenta própria (ex.: NVIDIA Reflex Analyzer). O kit não estima |
+
+Medições feitas antes desta versão não têm frametime: aparecem como `indisp.` no [7] Histórico.
+
+**Sistema em repouso: [12] no `Otimizar-Windows.ps1` ou [M] no `Otimizar-Jogos.ps1`.** Mede o PC parado por 20 segundos e grava em `medicoes-sistema.json`:
+
+| Métrica | Fonte | Quando fica indisponível |
+|---|---|---|
+| RAM em uso e memória comprometida | `Win32_OperatingSystem`, contador de memória | Raro |
+| CPU em repouso e frequência da CPU | Contadores de desempenho, média de 20 s | Contadores desligados ou corrompidos |
+| GPU em repouso | Contadores de GPU do Windows (como o Gerenciador de Tarefas) | Windows 10 antigo (antes do 1709) ou driver sem suporte |
+| Processos, serviços, programas na inicialização | `Get-Process`, `Get-Service`, `Win32_StartupCommand` | Raro |
+| Tempo de inicialização | Evento 100 do *Diagnostics-Performance*, registrado pelo próprio Windows | Inicialização rápida ativa, ou o Windows ainda não registrou o boot atual (alguns minutos depois de ligar). Um evento de um boot anterior **não** é usado |
+| Temperatura da zona térmica | ACPI (BIOS) | Muitas placas-mãe não informam |
+| Temperatura e frequência da GPU | `nvidia-smi` do driver | Placas que não são NVIDIA |
+
+Também lista os 5 processos que mais usaram CPU e memória durante a medição.
+
+**Comparar ([2] no menu de medição):** escolha a medição de antes e a de depois. O kit mostra cada métrica com a diferença e grava um relatório em `relatorio-medicao-<data>.txt`. Regras do relatório:
+
+- Uma métrica indisponível em qualquer uma das medições aparece como **indisponível** e **não entra na comparação**.
+- Diferença menor que 5% aparece como **variação pequena**, não como ganho.
+- Há um aviso quando a versão do Windows mudou entre as medições ou quando uma delas foi feita menos de 5 minutos depois de ligar.
+- Esses números mostram o consumo do PC parado; **não** são ganho em jogos. Para jogos, use o [2] Medir FPS.
+
+Para a comparação valer, reinicie, espere uns 5 minutos, feche os programas e meça nas mesmas condições antes e depois.
 
 ## Diário de alterações e restauração por item
 
@@ -280,7 +320,8 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |
 | `KitComum.Tests.ps1` (catálogo) | Validação do catálogo; `Set-Reg -Ajuste` só grava o que está no catálogo (caminho, nome, tipo e valor) e registra o ID no backup; build mínimo do catálogo; prévia com valor atual, novo e situação; o Não do técnico é respeitado; experimental recusado sem confirmação própria; catálogo inválido ou ausente bloqueia tudo |
 | `KitComum.Tests.ps1` (diário, E4) | Diário com data, script, ajuste, valor antes e depois; restauração por item e por categoria (só o escolhido volta, o resto fica no backup); falha numa restauração por item não tira nada do backup; backup de versão anterior importado, ligado ao catálogo, com cópia intacta e sem perda de entradas |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados) |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados); nenhuma mensagem promete ganho de FPS (percentual ou "mais FPS"); a latência de entrada nunca recebe número; o histórico de FPS é gravado de forma atômica; a medição do sistema está nos dois menus e toda métrica passa pelo `Get-Metrica` |
+| `Medicao.Tests.ps1` (E5) | Medição antes e depois: cada métrica é medida ou fica indisponível com o motivo (nunca zero ou estimada); medição real no Windows do CI; GPU, nvidia-smi e evento de boot ausentes viram indisponível; evento de um boot anterior é recusado; comparação só do que foi medido nos dois lados, variação abaixo de 5% não conta como ganho, avisos de build e de medição logo depois de ligar; relatório gravado; histórico acrescentado sem perda e preservado quando ilegível; frametime médio, 99% e variação |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):

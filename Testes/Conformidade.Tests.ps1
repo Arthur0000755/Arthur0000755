@@ -343,6 +343,28 @@ Describe 'Conformidade: catálogo de ajustes (E3)' -Tag 'Conformidade' {
     }
 }
 
+Describe 'Conformidade: medição antes e depois (E5)' -Tag 'Conformidade' {
+    It 'a latência de entrada nunca recebe um número (o kit não tem como medi-la)' {
+        Find-CodigoProibido 'LatenciaEntradaMs\s*=(?!\s*\$null)' | Should -BeNullOrEmpty
+    }
+    It 'o histórico de FPS é gravado de forma atômica (Write-ArquivoSeguro), sem Set-Content' {
+        Find-CodigoProibido 'Set-Content[^|]*FpsFile' | Should -BeNullOrEmpty
+        (Get-CodigoSemComentarios 'Otimizar-Jogos.ps1') | Should -Match 'Write-ArquivoSeguro \$Script:FpsFile'
+    }
+    It 'a medição do sistema está nos menus dos dois otimizadores' {
+        foreach ($nome in 'Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1') {
+            @(Get-ChamadasComando $nome 'Invoke-MenuMedicao').Count | Should -BeGreaterThan 0 -Because $nome
+        }
+    }
+    It 'toda métrica da medição do sistema passa pelo Get-Metrica (medida ou indisponível, nunca inventada)' {
+        $codigo = Get-CodigoSemComentarios 'KitComum.psm1'
+        $inicio = $codigo.IndexOf('$metricas = @(')
+        $inicio | Should -BeGreaterThan 0
+        $bloco = $codigo.Substring($inicio, $codigo.IndexOf('[pscustomobject]@{', $inicio) - $inicio)
+        ([regex]::Matches($bloco, '(?m)^\s*Get-Metrica ')).Count | Should -Be 12
+    }
+}
+
 Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
     It 'C9: a pergunta da prioridade Alta tem resposta padrão Não' {
         $perguntas = @(Get-ChamadasComando 'Otimizar-Jogos.ps1' 'Confirm-Acao' | Where-Object { $_.Extent.Text -match 'prioridade Alta' })
