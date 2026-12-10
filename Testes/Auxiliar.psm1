@@ -11,9 +11,9 @@ $Script:RaizKit = Split-Path -Parent $PSScriptRoot
 
 function Get-RaizKit { $Script:RaizKit }
 
-# Scripts principais do kit (na raiz do repositório)
+# Scripts principais do kit e o módulo comum (na raiz do repositório)
 function Get-ScriptsKit {
-    Get-ChildItem -Path $Script:RaizKit -Filter '*.ps1' -File | Sort-Object Name
+    Get-ChildItem -Path $Script:RaizKit -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | Sort-Object Name
 }
 
 function Get-CaminhoScript([string]$Nome) {

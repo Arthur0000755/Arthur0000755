@@ -92,6 +92,17 @@ $Script:BackupFile = Join-Path $Script:DataDir 'backup.json'
 $Script:LogFile    = Join-Path $Script:DataDir ('log-{0:yyyyMMdd-HHmmss}.txt' -f (Get-Date))
 New-Item -Path $Script:DataDir -ItemType Directory -Force | Out-Null
 
+# Funções comuns do kit (log, backup e registro com verificações): KitComum.psm1, na mesma pasta
+$moduloComum = Join-Path $PSScriptRoot 'KitComum.psm1'
+if (-not (Test-Path -LiteralPath $moduloComum)) {
+    Write-Host "Arquivo KitComum.psm1 não encontrado em $PSScriptRoot. Copie a pasta do kit inteira." -ForegroundColor Red
+    if (-not $Script:NaoInterativo) { Read-Host 'Pressione ENTER para sair' | Out-Null }
+    exit 1
+}
+Import-Module $moduloComum -Force -DisableNameChecking
+Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile `
+    -Simular:$Simular -NaoInterativo:$Script:NaoInterativo
+
 # ---------------------------------------------------------------------------
 # Listas configuráveis
 # ---------------------------------------------------------------------------
@@ -165,35 +176,6 @@ $Script:Bloatware = @(
 # ---------------------------------------------------------------------------
 # Utilitários
 # ---------------------------------------------------------------------------
-function Write-Log {
-    param(
-        [string]$Mensagem,
-        [ValidateSet('INFO', 'OK', 'AVISO', 'ERRO', 'TITULO')][string]$Nivel = 'INFO'
-    )
-    $cor = switch ($Nivel) {
-        'OK'     { 'Green' }
-        'AVISO'  { 'Yellow' }
-        'ERRO'   { 'Red' }
-        'TITULO' { 'Cyan' }
-        default  { 'Gray' }
-    }
-    if ($Nivel -eq 'TITULO') { Write-Host '' }
-    Write-Host $Mensagem -ForegroundColor $cor
-    try {
-        Add-Content -Path $Script:LogFile -Encoding UTF8 `
-            -Value ('[{0:HH:mm:ss}] [{1}] {2}' -f (Get-Date), $Nivel, $Mensagem)
-    } catch { }
-}
-
-function Confirm-Acao {
-    param([string]$Pergunta, [bool]$Padrao = $false)
-    if ($Script:NaoInterativo) { return $Padrao }
-    $sufixo = if ($Padrao) { '[S/n]' } else { '[s/N]' }
-    $resposta = Read-Host "$Pergunta $sufixo"
-    if ([string]::IsNullOrWhiteSpace($resposta)) { return $Padrao }
-    return $resposta.Trim().ToUpper().StartsWith('S')
-}
-
 function Get-EspacoLivreGB {
     $disco = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"
     return [math]::Round($disco.FreeSpace / 1GB, 2)
@@ -224,105 +206,8 @@ function Get-NomeTipoDisco {
 }
 
 # ---------------------------------------------------------------------------
-# Backup (guarda apenas o estado ORIGINAL, mesmo rodando o script várias vezes)
+# Serviços e tarefas (o backup e o registro ficam no KitComum.psm1)
 # ---------------------------------------------------------------------------
-$Script:Backup = New-Object System.Collections.ArrayList
-$Script:BackupChaves = @{}
-
-# Lê um arquivo JSON que guarda uma LISTA e devolve os itens um por um.
-# No Windows PowerShell 5.1 o ConvertFrom-Json entrega a lista inteira como um único
-# objeto: "@(... | ConvertFrom-Json)" virava uma lista com um item só (a lista toda).
-# Também desfaz listas aninhadas gravadas por versões anteriores com esse problema.
-function Expand-ListaJson($Item) {
-    if ($null -eq $Item) { return }
-    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
-    else { $Item }
-}
-
-function Read-ListaJson([string]$Arquivo) {
-    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
-    Expand-ListaJson $dados
-}
-
-function Get-ChaveBackup($Entrada) { '{0}|{1}|{2}' -f $Entrada.Kind, $Entrada.Path, $Entrada.Name }
-
-function Import-Backup {
-    if (-not (Test-Path $Script:BackupFile)) { return }
-    try {
-        foreach ($entrada in @(Read-ListaJson $Script:BackupFile)) {
-            [void]$Script:Backup.Add($entrada)
-            $Script:BackupChaves[(Get-ChaveBackup $entrada)] = $true
-        }
-    } catch {
-        Write-Log "Não foi possível ler o backup existente: $($_.Exception.Message)" 'AVISO'
-    }
-}
-
-function Add-Backup([hashtable]$Entrada) {
-    $chave = Get-ChaveBackup $Entrada
-    if ($Script:BackupChaves.ContainsKey($chave)) { return }
-    $Script:BackupChaves[$chave] = $true
-    [void]$Script:Backup.Add([pscustomobject]$Entrada)
-}
-
-function Save-Backup {
-    if ($Simular -or $Script:Backup.Count -eq 0) { return }
-    ConvertTo-Json -InputObject $Script:Backup.ToArray() -Depth 5 |
-        Set-Content -Path $Script:BackupFile -Encoding UTF8
-}
-
-function Backup-ValorRegistro([string]$Path, [string]$Name) {
-    $entrada = @{ Kind = 'Registry'; Path = $Path; Name = $Name; Existed = $false; Value = $null; Type = $null }
-    if (Test-Path $Path) {
-        $item = Get-Item -Path $Path
-        if ($item.GetValueNames() -contains $Name) {
-            $entrada.Existed = $true
-            $entrada.Value = $item.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
-            $entrada.Type = $item.GetValueKind($Name).ToString()
-        }
-    }
-    Add-Backup $entrada
-}
-
-function Set-Reg {
-    param(
-        [string]$Path,
-        [string]$Name,
-        $Value,
-        [ValidateSet('DWord', 'QWord', 'String', 'ExpandString', 'Binary', 'MultiString')]
-        [string]$Type = 'DWord'
-    )
-    if ($Simular) {
-        Write-Log "  [simulação] $Path\$Name = $Value"
-        return
-    }
-    try {
-        if (-not (Test-Path $Path)) {
-            # Guarda a chave mais alta que será criada, para apagá-la ao restaurar
-            $nova = $Path
-            $pai = Split-Path $Path -Parent
-            while ($pai -and -not (Test-Path $pai)) { $nova = $pai; $pai = Split-Path $pai -Parent }
-            New-Item -Path $Path -Force | Out-Null
-            Add-Backup @{ Kind = 'RegKeyCriada'; Path = $nova; Name = '' }
-        }
-        Backup-ValorRegistro $Path $Name
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
-    } catch {
-        Write-Log "  Falha ao gravar $Path\$Name : $($_.Exception.Message)" 'ERRO'
-    }
-}
-
-# Verdadeiro se a chave (e as subchaves) não têm nenhum valor
-function Test-ChaveVazia([string]$Path) {
-    $item = Get-Item -Path $Path -ErrorAction SilentlyContinue
-    if (-not $item) { return $true }
-    if ($item.ValueCount -gt 0) { return $false }
-    foreach ($sub in @(Get-ChildItem -Path $Path -ErrorAction SilentlyContinue)) {
-        if (-not (Test-ChaveVazia $sub.PSPath)) { return $false }
-    }
-    return $true
-}
-
 function Set-InicioServico {
     param([string]$Nome, [string]$Descricao, [ValidateSet('Disabled', 'Manual')][string]$Modo)
 
@@ -340,7 +225,7 @@ function Set-InicioServico {
     if ($Simular) { Write-Log "  [simulação] $Descricao ($Nome) -> $Modo"; return }
 
     try {
-        Backup-ValorRegistro $caminho 'Start'
+        if (-not (Backup-ValorRegistro $caminho 'Start')) { return }   # sem backup, não altera
         Set-Service -Name $Nome -StartupType $Modo -ErrorAction Stop
         if ($Modo -eq 'Disabled' -and $servico.Status -eq 'Running') {
             Stop-Service -Name $Nome -Force -ErrorAction SilentlyContinue
@@ -360,7 +245,7 @@ function Disable-Tarefa([string]$CaminhoCompleto) {
     if ($tarefa.State -eq 'Disabled') { Write-Log "  - Tarefa ${nome}: já desativada"; return }
     if ($Simular) { Write-Log "  [simulação] desativar tarefa $CaminhoCompleto"; return }
     try {
-        Add-Backup @{ Kind = 'Task'; Path = $pasta; Name = $nome; Value = 'Enabled' }
+        if (-not (Add-Backup @{ Kind = 'Task'; Path = $pasta; Name = $nome; Value = 'Enabled' })) { return }
         Disable-ScheduledTask -TaskPath $pasta -TaskName $nome -ErrorAction Stop | Out-Null
         Write-Log "  + Tarefa desativada: $nome" 'OK'
     } catch {
@@ -614,12 +499,6 @@ function Get-AjustesAntigosKit {
 }
 
 # Valor do registro como o Windows guarda (DWORD sempre como Int32: 0xFFFFFFFF = -1)
-function Get-ValorRegistroBruto([string]$Path, [string]$Name) {
-    $chave = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
-    if (-not $chave) { return $null }
-    $chave.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
-}
-
 # Itens que o técnico ativou de propósito pelo Avançado do Otimizar-Jogos (não reverter)
 function Get-AjustesExperimentaisAtivos {
     $arquivo = Join-Path $Script:DataDir 'ajustes-experimentais.json'
@@ -638,8 +517,8 @@ function Invoke-RevisaoAjustesAntigos {
     Write-Log '  Ajustes de versões anteriores do kit, retirados por não terem ganho comprovado:' 'AVISO'
     foreach ($p in $pendentes) {
         # Volta ao valor original guardado no backup; sem backup, ao padrão do Windows
-        $original = $Script:Backup | Where-Object { $_.Kind -eq 'Registry' -and $_.Path -eq $p.Path -and $_.Name -eq $p.Name -and $_.Existed } |
-            Select-Object -First 1
+        $original = Get-EntradaBackup 'Registry' $p.Path $p.Name
+        if ($original -and -not $original.Existed) { $original = $null }
         $p | Add-Member -NotePropertyName Destino -NotePropertyValue $(if ($original) { $original.Value } else { $p.Padrao }) -Force
         Write-Log ('    - {0} ({1}): {2} -> {3}' -f $p.Descricao, $p.Name, $p.ValorKit, $p.Destino)
     }
@@ -656,7 +535,7 @@ function Set-PlanoAltoDesempenho {
     if ($atual -eq $altoDesempenho) { Write-Log '  - Plano Alto desempenho já está ativo'; return }
     if ($Simular) { Write-Log '  [simulação] ativar plano Alto desempenho'; return }
 
-    if ($atual) { Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual } }
+    if ($atual -and -not (Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual })) { return }
     & powercfg.exe /setactive $altoDesempenho 2>$null
     if ($LASTEXITCODE -ne 0) {
         # Em alguns PCs o plano está oculto; cria uma cópia dele.
@@ -682,7 +561,7 @@ function Set-ValorFsutil([string]$Comportamento, [int]$Valor) {
     $atual = Get-ValorFsutil $Comportamento
     if ($atual -eq $Valor) { return }
     if ($Simular) { Write-Log "  [simulação] fsutil behavior set $Comportamento $Valor"; return }
-    if ($null -ne $atual) { Add-Backup @{ Kind = 'Fsutil'; Path = 'behavior'; Name = $Comportamento; Value = $atual } }
+    if ($null -ne $atual -and -not (Add-Backup @{ Kind = 'Fsutil'; Path = 'behavior'; Name = $Comportamento; Value = $atual })) { return }
     & fsutil.exe behavior set $Comportamento $Valor | Out-Null
 }
 
@@ -701,8 +580,7 @@ function Invoke-OtimizacaoDisco {
         Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' 'EnablePrefetcher' 3
         $caminho = 'HKLM:\SYSTEM\CurrentControlSet\Services\SysMain'
         $inicio = (Get-ItemProperty -Path $caminho -Name Start -ErrorAction SilentlyContinue).Start
-        if ($inicio -eq 4 -and -not $Simular) {
-            Backup-ValorRegistro $caminho 'Start'
+        if ($inicio -eq 4 -and -not $Simular -and (Backup-ValorRegistro $caminho 'Start')) {
             Set-Service -Name SysMain -StartupType Automatic -ErrorAction SilentlyContinue
             Start-Service -Name SysMain -ErrorAction SilentlyContinue
             Write-Log '  + SysMain estava desativado e foi reativado' 'OK'
@@ -786,16 +664,6 @@ function Invoke-Recomendado {
 # ---------------------------------------------------------------------------
 # Restauração
 # ---------------------------------------------------------------------------
-function ConvertTo-ValorRegistro($Entrada) {
-    switch ($Entrada.Type) {
-        'Binary'      { return ,([byte[]]@($Entrada.Value)) }
-        'MultiString' { return ,([string[]]@($Entrada.Value)) }
-        'DWord'       { return [int]$Entrada.Value }
-        'QWord'       { return [long]$Entrada.Value }
-        default       { return [string]$Entrada.Value }
-    }
-}
-
 function Invoke-Restaurar {
     Write-Log '[Restaurar] Revertendo alterações' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) {
@@ -810,23 +678,13 @@ function Invoke-Restaurar {
     foreach ($e in $entradas) {
         try {
             switch ($e.Kind) {
-                'Registry' {
-                    if ($e.Existed) {
-                        if (-not (Test-Path $e.Path)) { New-Item -Path $e.Path -Force | Out-Null }
-                        New-ItemProperty -Path $e.Path -Name $e.Name -Value (ConvertTo-ValorRegistro $e) `
-                            -PropertyType $e.Type -Force | Out-Null
-                        # Serviço: aplica também no gerenciador de serviços
-                        if ($e.Name -eq 'Start' -and $e.Path -match 'Services\\([^\\]+)$' -and
-                            $tiposServico.ContainsKey([int]$e.Value)) {
-                            Set-Service -Name $Matches[1] -StartupType $tiposServico[[int]$e.Value] -ErrorAction SilentlyContinue
-                        }
-                    } else {
-                        Remove-ItemProperty -Path $e.Path -Name $e.Name -ErrorAction SilentlyContinue
+                { $_ -in 'Registry', 'RegKeyCriada' } {
+                    [void](Restore-EntradaRegistro $e)
+                    # Serviço: aplica também no gerenciador de serviços
+                    if ($e.Kind -eq 'Registry' -and $e.Existed -and $e.Name -eq 'Start' -and
+                        $e.Path -match 'Services\\([^\\]+)$' -and $tiposServico.ContainsKey([int]$e.Value)) {
+                        Set-Service -Name $Matches[1] -StartupType $tiposServico[[int]$e.Value] -ErrorAction SilentlyContinue
                     }
-                }
-                'RegKeyCriada' {
-                    # Só apaga se continuar vazia (nada de outro programa é removido)
-                    if ((Test-Path $e.Path) -and (Test-ChaveVazia $e.Path)) { Remove-Item -Path $e.Path -Recurse -Force }
                 }
                 'Task' {
                     Enable-ScheduledTask -TaskPath $e.Path -TaskName $e.Name -ErrorAction Stop | Out-Null
@@ -842,10 +700,7 @@ function Invoke-Restaurar {
             Write-Log "  ! $($e.Kind) $($e.Path)\$($e.Name): $($_.Exception.Message)" 'AVISO'
         }
     }
-    $arquivado = Join-Path $Script:DataDir ('backup-restaurado-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))
-    Move-Item -Path $Script:BackupFile -Destination $arquivado -Force
-    $Script:Backup.Clear()
-    $Script:BackupChaves.Clear()
+    Move-BackupParaHistorico 'backup-restaurado'
     Write-Log "Configurações originais restauradas ($($entradas.Count) itens). Reinicie o computador." 'OK'
 }
 
@@ -887,7 +742,7 @@ function Show-Menu {
 function Invoke-ComPontoRestauracao([scriptblock]$Acao) {
     New-PontoRestauracao
     & $Acao
-    Save-Backup
+    $null = Save-Backup
 }
 
 function Show-Final {
@@ -901,7 +756,12 @@ function Show-Final {
 # ---------------------------------------------------------------------------
 # Execução
 # ---------------------------------------------------------------------------
-Import-Backup
+if (-not (Import-Backup) -and -not $Simular) {
+    # O backup existe mas está ilegível: alterar agora perderia os valores originais
+    Write-Log "Mova ou corrija o arquivo $Script:BackupFile e rode de novo." 'ERRO'
+    if (-not $Script:NaoInterativo) { Read-Host 'Pressione ENTER para sair' | Out-Null }
+    exit 1
+}
 Write-Log "Otimizador do Windows v$Script:Versao iniciado"
 
 if ($Restaurar) {

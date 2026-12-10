@@ -161,10 +161,11 @@ Describe 'Conformidade: funções retiradas na E1' -Tag 'Conformidade' {
 
 Describe 'Conformidade: nenhuma chamada a função inexistente em <Nome>' -Tag 'Conformidade' -ForEach @(
     @{ Nome = 'Otimizar-Jogos.ps1' }, @{ Nome = 'Otimizar-Windows.ps1' }, @{ Nome = 'Limpeza-Profunda.ps1' },
-    @{ Nome = 'Diagnostico-PC.ps1' }, @{ Nome = 'Reparar-Windows.ps1' }, @{ Nome = 'Pos-Formatacao.ps1' }
+    @{ Nome = 'Diagnostico-PC.ps1' }, @{ Nome = 'Reparar-Windows.ps1' }, @{ Nome = 'Pos-Formatacao.ps1' },
+    @{ Nome = 'KitComum.psm1' }
 ) {
-    It 'toda função chamada existe no script ou no Windows' {
-        $definidas = @(Get-DefinicoesFuncao $Nome | ForEach-Object Name)
+    It 'toda função chamada existe no script, no módulo comum ou no Windows' {
+        $definidas = @(Get-DefinicoesFuncao $Nome | ForEach-Object Name) + @(Get-DefinicoesFuncao 'KitComum.psm1' | ForEach-Object Name)
         # Comandos que só existem no Windows 10/11 cliente (o CI roda no Windows Server)
         $soCliente = @('Checkpoint-Computer', 'Enable-ComputerRestore', 'Disable-ComputerRestore', 'Get-ComputerRestorePoint')
         $ast = Get-AstScript $Nome
@@ -174,6 +175,59 @@ Describe 'Conformidade: nenhuma chamada a função inexistente em <Nome>' -Tag '
                 $definidas -notcontains $_ -and $soCliente -notcontains $_ -and -not (Get-Command $_ -ErrorAction SilentlyContinue)
             })
         $faltando | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Conformidade: backup antes de alterar (E2)' -Tag 'Conformidade' {
+    BeforeAll {
+        $script:Otimizadores = @('Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1')
+        $script:Exportadas = @(Get-ChamadasComando 'KitComum.psm1' 'Export-ModuleMember' |
+            ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) } |
+            ForEach-Object Value | Where-Object { $_ -match '^[A-Za-z]+-[A-Za-z]+$' -and $_ -ne 'Export-ModuleMember' })
+    }
+
+    It 'o módulo exporta as funções de backup e registro' {
+        foreach ($f in 'Set-Reg', 'Add-Backup', 'Backup-ValorRegistro', 'Import-Backup', 'Restore-EntradaRegistro') {
+            $script:Exportadas | Should -Contain $f
+        }
+        foreach ($f in $script:Exportadas) { @(Get-DefinicoesFuncao 'KitComum.psm1' | ForEach-Object Name) | Should -Contain $f }
+    }
+
+    It 'os otimizadores importam o KitComum e não têm cópias próprias das funções dele' {
+        foreach ($s in $script:Otimizadores) {
+            @(Get-ChamadasComando $s 'Import-Module').Count | Should -BeGreaterThan 0 -Because $s
+            $locais = @(Get-DefinicoesFuncao $s | ForEach-Object Name | Where-Object { $script:Exportadas -contains $_ })
+            $locais | Should -BeNullOrEmpty -Because "$s redefine funções do módulo"
+        }
+    }
+
+    It 'o módulo grava o backup ANTES de criar a chave ou o valor' {
+        $texto = Get-TextoFuncoes 'KitComum.psm1' @('Set-Reg')
+        $texto.IndexOf('Backup-ValorRegistro') | Should -BeLessThan $texto.IndexOf('New-ItemProperty')
+        $texto.IndexOf("Kind = 'RegKeyCriada'") | Should -BeLessThan $texto.IndexOf('New-Item -Path')
+    }
+
+    It 'os otimizadores só gravam no registro pelo Set-Reg (exceto a frequência do ponto de restauração)' {
+        foreach ($s in $script:Otimizadores) {
+            foreach ($cmd in 'New-ItemProperty', 'Set-ItemProperty') {
+                foreach ($c in (Get-ChamadasComando $s $cmd)) {
+                    $c.Extent.Text | Should -Match 'SystemRestorePointCreationFrequency' -Because "$s linha $($c.Extent.StartLineNumber)"
+                }
+            }
+        }
+    }
+
+    It 'o resultado do backup é conferido antes das alterações que não são de registro' {
+        foreach ($s in $script:Otimizadores) {
+            foreach ($c in (Get-ChamadasComando $s 'Add-Backup')) {
+                $pai = $c.Parent
+                # Add-Backup solto (sem usar o resultado) é um backup que pode falhar em silêncio
+                ($pai -is [System.Management.Automation.Language.PipelineAst] -and
+                    ($pai.Parent -is [System.Management.Automation.Language.NamedBlockAst] -or
+                     $pai.Parent -is [System.Management.Automation.Language.StatementBlockAst])) |
+                    Should -BeFalse -Because "$s linha $($c.Extent.StartLineNumber) ignora o resultado do Add-Backup"
+            }
+        }
     }
 }
 

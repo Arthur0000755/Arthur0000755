@@ -5,6 +5,7 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot 'Auxiliar.psm1') -Force
+    Import-Module (Join-Path (Get-RaizKit) 'KitComum.psm1') -Force -DisableNameChecking
     $script:RaizTeste = 'HKCU:\Software\AGVexaTestes'
 
     function New-ChaveTeste {
@@ -19,10 +20,7 @@ BeforeAll {
         $script:BackupFile = Join-Path $script:DataDir 'backup.json'
         $script:LogFile = Join-Path $script:DataDir 'log.txt'
         $script:ExperimentaisFile = Join-Path $script:DataDir 'ajustes-experimentais.json'
-        $script:Backup = New-Object System.Collections.ArrayList
-        $script:BackupChaves = @{}
-        $script:Simular = $false
-        $script:NaoInterativo = $true
+        Initialize-KitComum -DataDir $script:DataDir -BackupFile $script:BackupFile -LogFile $script:LogFile -NaoInterativo
     }
 
     # Tabela de teste no mesmo formato de Get-AjustesAntigosKit, apontando para a chave de teste
@@ -40,15 +38,11 @@ AfterAll {
 }
 
 Describe 'Revisão de ajustes antigos: <Script>' -Tag 'Windows' -ForEach @(
-    @{ Script = 'Otimizar-Windows.ps1'; Funcoes = @('Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Add-Backup',
-        'Save-Backup', 'Backup-ValorRegistro', 'Set-Reg', 'Get-ValorRegistroBruto', 'Get-AjustesExperimentaisAtivos',
-        'Invoke-RevisaoAjustesAntigos', 'Confirm-Acao', 'Get-AjustesAntigosKit') }
-    @{ Script = 'Otimizar-Jogos.ps1'; Funcoes = @('Write-Log', 'Expand-ListaJson', 'Read-ListaJson', 'Get-ChaveBackup', 'Add-Backup',
-        'Save-Backup', 'Set-Reg', 'Get-ValorRegistroBruto', 'Get-AjustesExperimentaisAtivos', 'Invoke-RevisaoAjustesAntigos',
-        'Confirm-Acao', 'Get-AjustesAntigosKit') }
+    @{ Script = 'Otimizar-Windows.ps1' }
+    @{ Script = 'Otimizar-Jogos.ps1' }
 ) {
     BeforeAll {
-        . ([scriptblock]::Create((Get-TextoFuncoes $Script $Funcoes)))
+        . ([scriptblock]::Create((Get-TextoFuncoes $Script @('Get-AjustesExperimentaisAtivos', 'Invoke-RevisaoAjustesAntigos', 'Get-AjustesAntigosKit'))))
     }
     BeforeEach {
         Initialize-Estado
@@ -77,7 +71,7 @@ Describe 'Revisão de ajustes antigos: <Script>' -Tag 'Windows' -ForEach @(
 
     It 'usa o valor original do backup quando existe' {
         New-ItemProperty -Path $chave -Name 'SystemResponsiveness' -Value 10 -PropertyType DWord | Out-Null
-        [void]$script:Backup.Add([pscustomobject]@{ Kind = 'Registry'; Path = $chave; Name = 'SystemResponsiveness'; Existed = $true; Value = 30; Type = 'DWord' })
+        Add-Backup @{ Kind = 'Registry'; Path = $chave; Name = 'SystemResponsiveness'; Existed = $true; Value = 30; Type = 'DWord' } | Should -BeTrue
         Invoke-RevisaoAjustesAntigos
         (Get-Item $chave).GetValue('SystemResponsiveness') | Should -Be 30
     }
@@ -100,9 +94,11 @@ Describe 'Revisão de ajustes antigos: <Script>' -Tag 'Windows' -ForEach @(
     It 'guarda backup do valor do kit antes de reverter (reversível pelo [R])' {
         New-ItemProperty -Path $chave -Name 'SystemResponsiveness' -Value 10 -PropertyType DWord | Out-Null
         Invoke-RevisaoAjustesAntigos
-        $e = $script:Backup | Where-Object { $_.Name -eq 'SystemResponsiveness' }
+        $e = Get-EntradaBackup 'Registry' $chave 'SystemResponsiveness'
         $e.Existed | Should -BeTrue
         $e.Value | Should -Be 10
+        # e o backup já está no disco antes da alteração
+        @(Read-ListaJson $script:BackupFile | Where-Object Name -eq 'SystemResponsiveness').Count | Should -Be 1
     }
 }
 

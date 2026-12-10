@@ -47,6 +47,7 @@ Sem o .NET SDK no PC: a cada envio ao GitHub, o CI compila o programa. Abra a ab
 | `Pos-Formatacao.ps1` | Instala programas pelo winget e atualiza todos de uma vez | Sim |
 | `Otimizar-Jogos.ps1` | Verifica o que limita o FPS, aplica ajustes para jogos (inclusive pela RAM), Modo Sessão de Jogo e **mede o FPS antes e depois** | Sim, e é reversível |
 | `Limpeza-Profunda.ps1` | Remove temporários, logs antigos, cache do Windows Update e Lixeira, com log detalhado | Sim (apaga arquivos) |
+| `KitComum.psm1` | Módulo usado pelos dois otimizadores: log, backup e alterações no registro com verificação. **Não rode direto, mas mantenha na mesma pasta**, senão os otimizadores não abrem | — |
 
 ### Fluxo sugerido para um cliente
 
@@ -103,7 +104,7 @@ Instala uma tarefa agendada, **"KitManutencao - Sessao de Jogo"**, que roda esco
 
 - **Jogos reconhecidos sozinhos:** os instalados pela Steam, Epic, Xbox, EA, Ubisoft, Riot e GOG, e os das pastas `Games`/`Jogos` de qualquer disco. Um programa só conta como jogo quando passa de 300 MB de RAM. Launchers, instaladores, anti-cheat e programas de erro são ignorados.
 - **Jogo em outra pasta:** cadastre pela opção [9] > [2].
-- **Cópia no PC:** o script é copiado para `C:\ProgramData\OtimizadorWindows`, então o pendrive pode ir embora.
+- **Cópia no PC:** o script e o `KitComum.psm1` são copiados para `C:\ProgramData\OtimizadorWindows`, então o pendrive pode ir embora.
 - **Relatório:** a duração, a RAM livre mínima e a temperatura de cada sessão ficam em `C:\ProgramData\OtimizadorWindows\sessao-automatica.txt`. Também dá para ver pela opção [9] > [4].
 - **Quanto pesa:** confere os processos a cada 5 segundos e quase não usa CPU.
 - **Como remover:** pela opção [9] > [5] ou pelo **[R] Restaurar**.
@@ -192,7 +193,10 @@ O script não entra em atalhos de pasta (junções e links simbólicos), para nu
 ## Segurança e como desfazer
 
 - O `Otimizar-Windows.ps1` cria um **Ponto de Restauração** e guarda o valor original de tudo o que muda em `C:\ProgramData\OtimizadorWindows\backup.json`.
-- A opção **[R]** do menu, ou `-Restaurar`, desfaz as alterações. Os aplicativos removidos voltam pela Microsoft Store.
+- O `Otimizar-Jogos.ps1` faz o mesmo em `backup-jogos.json`.
+- **Backup antes de cada alteração:** o valor original vai para o arquivo de backup no disco *antes* de cada mudança. Se o backup não puder ser gravado (disco cheio, pasta sem permissão), a alteração é **bloqueada** e o log mostra "Alteração BLOQUEADA". Se o backup que já existe estiver corrompido, o script avisa e não altera nada, para não perder os valores originais guardados nele. O arquivo é gravado num temporário e trocado de uma vez, então uma queda de energia não deixa um backup pela metade.
+- **Verificações do registro:** antes de gravar, o kit confere a versão (build) do Windows quando o ajuste só existe em versões mais novas, se a chave existe quando o ajuste depende de um componente instalado, e se o tipo do valor atual é o mesmo do novo. Se algo não bater, o item é pulado e o motivo vai para o log. Valores que já estão certos não são regravados.
+- A opção **[R]** do menu, ou `-Restaurar`, desfaz as alterações. Depois de restaurar, o backup é guardado como histórico (`backup-restaurado-<data>.json`). Os aplicativos removidos voltam pela Microsoft Store.
 - Use `-Simular` para ver o que seria feito sem mudar nada.
 - Os logs de todos os scripts ficam em `C:\ProgramData\OtimizadorWindows`.
 - Nenhum script desativa o Windows Update, o Defender ou o Firewall.
@@ -224,8 +228,9 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 |---|---|
 | `Sintaxe.Tests.ps1` | Todos os scripts abrem no Windows PowerShell 5.1 sem erro; UTF-8 com BOM; CRLF; `#Requires -Version 5.1`; parâmetros usados pelo AG Vexa, pelo `Iniciar.bat` e pelo Pós-Formatação continuam existindo; `.bat` em ASCII e CRLF |
 | `CodigoCSharp.Tests.ps1` | O código C# embutido no `Otimizar-Jogos.ps1` compila no compilador do PowerShell 5.1 (C# 5) |
-| `Backup.Tests.ps1` | Backup e restauração do registro com as funções reais dos scripts, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente |
+| `Backup.Tests.ps1` | Backup e restauração do registro com o módulo comum e o `[R] Restaurar` real de cada script, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
+| `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, log e leitura de JSON |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):

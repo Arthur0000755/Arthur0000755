@@ -85,24 +85,24 @@ $Script:ExperimentaisFile = Join-Path $Script:DataDir 'ajustes-experimentais.jso
 $Script:CacheDisco  = @{}
 New-Item -Path $Script:DataDir -ItemType Directory -Force | Out-Null
 
+# Funções comuns do kit (log, backup e registro com verificações): KitComum.psm1, na mesma pasta
+$moduloComum = Join-Path $PSScriptRoot 'KitComum.psm1'
+if (-not (Test-Path -LiteralPath $moduloComum)) {
+    Write-Host "Arquivo KitComum.psm1 não encontrado em $PSScriptRoot. Copie a pasta do kit inteira." -ForegroundColor Red
+    if (-not $Monitor) { Read-Host 'Pressione ENTER para sair' | Out-Null }
+    exit 1
+}
+Import-Module $moduloComum -Force -DisableNameChecking
+Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular
+$Script:BackupOk = (Import-Backup) -or $Simular
+if (-not $Script:BackupOk) {
+    # O KitComum bloqueia toda alteração enquanto o backup existente estiver ilegível
+    Write-Log "Mova ou corrija o arquivo $Script:BackupFile: até lá, nenhuma alteração será feita." 'ERRO'
+}
+
 # ---------------------------------------------------------------------------
 # Utilitários
 # ---------------------------------------------------------------------------
-function Write-Log {
-    param([string]$Mensagem, [ValidateSet('INFO', 'OK', 'AVISO', 'ERRO', 'TITULO')][string]$Nivel = 'INFO')
-    $cor = switch ($Nivel) { 'OK' { 'Green' } 'AVISO' { 'Yellow' } 'ERRO' { 'Red' } 'TITULO' { 'Cyan' } default { 'Gray' } }
-    if ($Nivel -eq 'TITULO') { Write-Host '' }
-    Write-Host $Mensagem -ForegroundColor $cor
-    try { Add-Content -Path $Script:LogFile -Encoding UTF8 -Value ('[{0:HH:mm:ss}] [{1}] {2}' -f (Get-Date), $Nivel, $Mensagem) } catch { }
-}
-
-function Confirm-Acao([string]$Pergunta, [bool]$Padrao = $false) {
-    $sufixo = if ($Padrao) { '[S/n]' } else { '[s/N]' }
-    $r = Read-Host "$Pergunta $sufixo"
-    if ([string]::IsNullOrWhiteSpace($r)) { return $Padrao }
-    return $r.Trim().ToUpper().StartsWith('S')
-}
-
 function Test-Notebook { [bool](Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue) }
 
 # Placas de vídeo físicas (ignora adaptadores virtuais de acesso remoto/streaming)
@@ -188,89 +188,8 @@ function Get-NvidiaSmi {
 }
 
 # ---------------------------------------------------------------------------
-# Backup e registro (guarda só o valor ORIGINAL de cada item)
+# Registro (o backup e o Set-Reg com verificações ficam no KitComum.psm1)
 # ---------------------------------------------------------------------------
-$Script:Backup = New-Object System.Collections.ArrayList
-$Script:BackupChaves = @{}
-
-# Lê um arquivo JSON que guarda uma LISTA e devolve os itens um por um.
-# No Windows PowerShell 5.1 o ConvertFrom-Json entrega a lista inteira como um único
-# objeto: "@(... | ConvertFrom-Json)" virava uma lista com um item só (a lista toda).
-# Também desfaz listas aninhadas gravadas por versões anteriores com esse problema.
-function Expand-ListaJson($Item) {
-    if ($null -eq $Item) { return }
-    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
-    else { $Item }
-}
-
-function Read-ListaJson([string]$Arquivo) {
-    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
-    Expand-ListaJson $dados
-}
-
-function Get-ChaveBackup($e) { '{0}|{1}|{2}' -f $e.Kind, $e.Path, $e.Name }
-
-if (Test-Path $Script:BackupFile) {
-    foreach ($e in @(Read-ListaJson $Script:BackupFile)) {
-        [void]$Script:Backup.Add($e); $Script:BackupChaves[(Get-ChaveBackup $e)] = $true
-    }
-}
-
-function Add-Backup([hashtable]$Entrada) {
-    $chave = Get-ChaveBackup $Entrada
-    if ($Script:BackupChaves.ContainsKey($chave)) { return }
-    $Script:BackupChaves[$chave] = $true
-    [void]$Script:Backup.Add([pscustomobject]$Entrada)
-}
-
-function Save-Backup {
-    if ($Simular -or $Script:Backup.Count -eq 0) { return }
-    ConvertTo-Json -InputObject $Script:Backup.ToArray() -Depth 5 | Set-Content -Path $Script:BackupFile -Encoding UTF8
-}
-
-function Set-Reg {
-    param([string]$Path, [string]$Name, $Value,
-        [ValidateSet('DWord', 'String')][string]$Type = 'DWord')
-    if ($Simular) { Write-Log "  [simulação] $Path\$Name = $Value"; return }
-    try {
-        $entrada = @{ Kind = 'Registry'; Path = $Path; Name = $Name; Existed = $false; Value = $null; Type = $null }
-        if (Test-Path $Path) {
-            $item = Get-Item -Path $Path
-            if ($item.GetValueNames() -contains $Name) {
-                $entrada.Existed = $true
-                $entrada.Value = $item.GetValue($Name)
-                $entrada.Type = $item.GetValueKind($Name).ToString()
-            }
-        } else {
-            # Guarda a chave mais alta que será criada, para apagá-la ao restaurar
-            $nova = $Path
-            $pai = Split-Path $Path -Parent
-            while ($pai -and -not (Test-Path $pai)) { $nova = $pai; $pai = Split-Path $pai -Parent }
-            New-Item -Path $Path -Force | Out-Null
-            Add-Backup @{ Kind = 'RegKeyCriada'; Path = $nova; Name = '' }
-        }
-        Add-Backup $entrada
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
-    } catch {
-        Write-Log "  Falha ao gravar $Path\$Name : $($_.Exception.Message)" 'ERRO'
-    }
-}
-
-function Get-Reg([string]$Path, [string]$Name) {
-    (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
-}
-
-# Verdadeiro se a chave (e as subchaves) não têm nenhum valor
-function Test-ChaveVazia([string]$Path) {
-    $item = Get-Item -Path $Path -ErrorAction SilentlyContinue
-    if (-not $item) { return $true }
-    if ($item.ValueCount -gt 0) { return $false }
-    foreach ($sub in @(Get-ChildItem -Path $Path -ErrorAction SilentlyContinue)) {
-        if (-not (Test-ChaveVazia $sub.PSPath)) { return $false }
-    }
-    return $true
-}
-
 # Altera uma opção dentro de DirectXUserGlobalSettings ("Chave=Valor;Chave2=Valor2;")
 function Set-OpcaoDirectX([string]$Chave, [string]$Valor) {
     $caminho = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
@@ -906,7 +825,7 @@ function Select-ProcessoJogo {
 
 function Get-Historico {
     if (-not (Test-Path $Script:FpsFile)) { return @() }
-    return @(Get-Content $Script:FpsFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+    return @(Read-ListaJson $Script:FpsFile)
 }
 
 function Measure-Fps {
@@ -1030,7 +949,7 @@ function Set-PlanoEnergiaJogos {
     }
     if ($alvo -eq $atual) { Write-Log '  - Plano de energia já otimizado'; return }
     if ($Simular) { Write-Log "  [simulação] ativar plano de energia $alvo"; return }
-    if ($atual) { Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual } }
+    if ($atual -and -not (Add-Backup @{ Kind = 'PowerPlan'; Path = 'ativo'; Name = 'plano'; Value = $atual })) { return }
     & powercfg.exe /setactive $alvo
     if ($LASTEXITCODE -eq 0) { Write-Log '  + Plano de energia de alto desempenho ativado' 'OK' }
     else { Write-Log '  ! Não foi possível trocar o plano de energia' 'AVISO' }
@@ -1051,7 +970,9 @@ function Set-PerfilRam {
             Write-Log '  [simulação] memória virtual -> gerenciada pelo Windows'
         } else {
             try {
-                Add-Backup @{ Kind = 'PageFile'; Path = 'Win32_ComputerSystem'; Name = 'AutomaticManagedPagefile'; Value = $false }
+                if (-not (Add-Backup @{ Kind = 'PageFile'; Path = 'Win32_ComputerSystem'; Name = 'AutomaticManagedPagefile'; Value = $false })) {
+                    throw 'sem backup, a memória virtual não foi alterada'
+                }
                 Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } -ErrorAction Stop
                 Write-Log '  + Memória virtual voltou a ser gerenciada pelo Windows (vale após reiniciar)' 'OK'
             } catch { Write-Log "  ! Memória virtual: $($_.Exception.Message)" 'AVISO' }
@@ -1079,8 +1000,10 @@ function Set-PerfilRam {
             if ($Simular) {
                 Write-Log '  [simulação] compressão de memória -> ligada'
             } else {
-                Add-Backup @{ Kind = 'MMAgent'; Path = 'MMAgent'; Name = 'MemoryCompression'; Value = $false }
                 try {
+                    if (-not (Add-Backup @{ Kind = 'MMAgent'; Path = 'MMAgent'; Name = 'MemoryCompression'; Value = $false })) {
+                        throw 'sem backup, a compressão de memória não foi alterada'
+                    }
                     Enable-MMAgent -MemoryCompression -ErrorAction Stop
                     Write-Log '  + Compressão de memória religada' 'OK'
                 } catch { Write-Log "  ! Compressão de memória: $($_.Exception.Message)" 'AVISO' }
@@ -1129,8 +1052,7 @@ function Invoke-OtimizacoesJogo {
     }
 
     Set-PerfilRam
-    Save-Backup
-
+    $null = Save-Backup
     # A otimização geral roda antes do plano de energia, para não trocar o
     # "Desempenho Máximo" pelo "Alto desempenho" que ela usa.
     $geral = Join-Path $PSScriptRoot 'Otimizar-Windows.ps1'
@@ -1141,7 +1063,7 @@ function Invoke-OtimizacoesJogo {
     }
 
     Set-PlanoEnergiaJogos
-    Save-Backup
+    $null = Save-Backup
     Write-Host ''
     Write-Host 'REINICIE o PC e depois meça o FPS de novo (opção [2]) para comparar.' -ForegroundColor Yellow
 }
@@ -1168,7 +1090,7 @@ function Set-GpuDedicada {
 
     # GpuPreference=2 = "Alto desempenho" em Configurações > Sistema > Tela > Elementos gráficos
     Set-Reg 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' $caminho 'GpuPreference=2;' 'String'
-    Save-Backup
+    $null = Save-Backup
     Write-Log "  + $(Split-Path $caminho -Leaf) vai usar a placa de vídeo de alto desempenho" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se ele tiver launcher, repita para o .exe do jogo (não só do launcher).' -ForegroundColor Gray
 }
@@ -1503,6 +1425,7 @@ function Start-MonitorJogos {
     if ((Test-Path $Script:LogFile) -and (Get-Item $Script:LogFile).Length -gt 2MB) {
         Move-Item -Path $Script:LogFile -Destination "$($Script:LogFile).old" -Force
     }
+    Set-ArquivoLog $Script:LogFile
     Write-Log "[Modo automático] Iniciado (PID $PID)" 'TITULO'
 
     # Programas que ficam nas pastas de jogos mas não são o jogo
@@ -1563,6 +1486,11 @@ function Install-ModoAutomatico {
         # A tarefa usa uma cópia do script no PC: o kit pode estar num pendrive que vai embora
         if ($PSCommandPath -ne $Script:ScriptInstalado) {
             Copy-Item -LiteralPath $PSCommandPath -Destination $Script:ScriptInstalado -Force -ErrorAction Stop
+            # O script instalado precisa do módulo comum ao lado dele
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'KitComum.psm1') -Destination $Script:DataDir -Force -ErrorAction Stop
+        }
+        if (-not (Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado })) {
+            throw 'sem backup, a tarefa agendada não foi criada'
         }
         if (Get-TarefaAutomatica) { Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue }
         $acao = New-ScheduledTaskAction -Execute 'powershell.exe' `
@@ -1573,8 +1501,6 @@ function Install-ModoAutomatico {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $Script:NomeTarefa -Action $acao -Trigger $gatilho -Principal $conta -Settings $config `
             -Description 'Kit de Manutenção: ativa o Modo Sessão de Jogo sozinho quando um jogo abre.' -Force -ErrorAction Stop | Out-Null
-        Add-Backup @{ Kind = 'ScheduledTask'; Path = $Script:NomeTarefa; Name = ''; Value = $Script:ScriptInstalado }
-        Save-Backup
         Start-ScheduledTask -TaskName $Script:NomeTarefa
         Write-Log '  + Modo automático ativado: a sessão de jogo começa sozinha quando um jogo abre, também depois de reiniciar.' 'OK'
     } catch {
@@ -1588,7 +1514,10 @@ function Remove-ModoAutomatico {
         Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $Script:NomeTarefa -Confirm:$false -ErrorAction SilentlyContinue
     }
-    if ($PSCommandPath -ne $Script:ScriptInstalado) { Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue }
+    if ($PSCommandPath -ne $Script:ScriptInstalado) {
+        Remove-Item -LiteralPath $Script:ScriptInstalado -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $Script:DataDir 'KitComum.psm1') -Force -ErrorAction SilentlyContinue
+    }
     Start-Sleep -Seconds 1
     Restore-SessaoPendente   # se a tarefa foi parada no meio de uma sessão, religa os serviços
     Write-Log '  + Modo automático desativado' 'OK'
@@ -1687,7 +1616,7 @@ function Set-PrioridadeJogo {
         default { $valor = 6 }
     }
     Set-Reg $chave 'CpuPriorityClass' $valor
-    Save-Backup
+    $null = Save-Backup
     Write-Log "  + $exe vai abrir sempre com prioridade $($nomes[$valor])" 'OK'
     Write-Host 'Feche e abra o jogo para valer. Se o jogo não abrir (raro, por anti-cheat), use [R] Restaurar.' -ForegroundColor Gray
 }
@@ -1709,7 +1638,7 @@ function Set-ModoMsi {
             Write-Host '    Se a tela ficar preta ou o Windows travar ao reiniciar, entre no Modo de Segurança e use [R] Restaurar.' -ForegroundColor Gray
         }
     }
-    Save-Backup
+    $null = Save-Backup
 }
 
 function Set-PrioridadePrimeiroPlano {
@@ -1726,7 +1655,7 @@ function Set-PrioridadePrimeiroPlano {
     Write-Host '0x26 = fatias de tempo curtas e reforço máximo de prioridade para a janela ativa (o jogo).'
     if (Confirm-Acao 'Aplicar 0x26?' ($atual -eq 0x18)) {
         Set-Reg $chave 'Win32PrioritySeparation' 0x26
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Win32PrioritySeparation = 0x26' 'OK'
     }
 }
@@ -1743,7 +1672,7 @@ function Set-TimerGlobal {
     if ((Get-Reg $chave 'GlobalTimerResolutionRequests') -eq 1) { Write-Log '  - Já está ativado.'; return }
     if (Confirm-Acao 'Ativar?' $false) {
         Set-Reg $chave 'GlobalTimerResolutionRequests' 1
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Resolução de timer global ativada (vale após reiniciar)' 'OK'
     }
 }
@@ -1757,7 +1686,7 @@ function Set-SemPowerThrottling {
     if ((Get-Reg $chave 'PowerThrottlingOff') -eq 1) { Write-Log '  - Já está desligado.'; return }
     if (Confirm-Acao 'Desligar o Power Throttling para todo o sistema?' $false) {
         Set-Reg $chave 'PowerThrottlingOff' 1
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Power Throttling desligado (vale após reiniciar)' 'OK'
     }
 }
@@ -1802,14 +1731,14 @@ function Set-AgendamentoGpu {
     if ($atual -eq 2) {
         if (Confirm-Acao 'Desligar o HAGS? (exige reiniciar)' $false) {
             Set-Reg $chave 'HwSchMode' 1
-            Save-Backup
+            $null = Save-Backup
             Write-Log '  + HAGS desligado (vale após reiniciar)' 'OK'
         }
     } else {
         if ($suporte -eq 'NaoSuportado') { return }
         if (Confirm-Acao 'Ligar o HAGS? (exige reiniciar)' $false) {
             Set-Reg $chave 'HwSchMode' 2
-            Save-Backup
+            $null = Save-Backup
             Write-Log '  + HAGS ligado (vale após reiniciar). Meça o FPS de novo para confirmar o efeito.' 'OK'
         }
     }
@@ -1833,13 +1762,6 @@ function Get-AjustesAntigosKit {
         [pscustomobject]@{ Path = "$mm\Tasks\Games"; Name = 'SFIO Priority'; ValorKit = 'High'; Padrao = 'Normal'; Type = 'String'; Descricao = 'MMCSS Games: prioridade de disco' }
         [pscustomobject]@{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control'; Name = 'SvcHostSplitThresholdInKB'; ValorKit = $ramKB; Padrao = 3670016; Type = 'DWord'; Descricao = 'Agrupamento de serviços (svchost)' }
     )
-}
-
-# Valor do registro como o Windows guarda (DWORD sempre como Int32: 0xFFFFFFFF = -1)
-function Get-ValorRegistroBruto([string]$Path, [string]$Name) {
-    $chave = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
-    if (-not $chave) { return $null }
-    $chave.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
 }
 
 # Itens que o técnico ativou de propósito no Avançado (não são revertidos pela revisão)
@@ -1868,8 +1790,8 @@ function Invoke-RevisaoAjustesAntigos {
     }
     Write-Log '  Ajustes de versões anteriores do kit, retirados por não terem ganho comprovado:' 'AVISO'
     foreach ($p in $pendentes) {
-        $original = $Script:Backup | Where-Object { $_.Kind -eq 'Registry' -and $_.Path -eq $p.Path -and $_.Name -eq $p.Name -and $_.Existed } |
-            Select-Object -First 1
+        $original = Get-EntradaBackup 'Registry' $p.Path $p.Name
+        if ($original -and -not $original.Existed) { $original = $null }
         $p | Add-Member -NotePropertyName Destino -NotePropertyValue $(if ($original) { $original.Value } else { $p.Padrao }) -Force
         Write-Log ('    - {0} ({1}): {2} -> {3}' -f $p.Descricao, $p.Name, $p.ValorKit, $p.Destino)
     }
@@ -1899,13 +1821,13 @@ function Set-PerfilMultimidia {
         if (Confirm-Acao 'O perfil experimental está ativo. Voltar ao padrão do Windows?' $false) {
             # Volta ao valor do backup (original do cliente) ou ao padrão de fábrica
             foreach ($p in @(Get-AjustesAntigosKit | Where-Object { $itens -contains $_.Name })) {
-                $original = $Script:Backup | Where-Object { $_.Kind -eq 'Registry' -and $_.Path -eq $p.Path -and $_.Name -eq $p.Name -and $_.Existed } |
-                    Select-Object -First 1
+                $original = Get-EntradaBackup 'Registry' $p.Path $p.Name
+                if ($original -and -not $original.Existed) { $original = $null }
                 $destino = if ($original) { $original.Value } else { $p.Padrao }
                 Set-Reg $p.Path $p.Name $destino $p.Type
             }
             Save-AjustesExperimentaisAtivos @($ativos | Where-Object { $itens -notcontains $_ })
-            Save-Backup
+            $null = Save-Backup
             Write-Log '  + Agendador multimídia de volta ao padrão (vale após reiniciar)' 'OK'
         }
         return
@@ -1918,7 +1840,7 @@ function Set-PerfilMultimidia {
         Set-Reg $games 'Scheduling Category' 'High' 'String'
         Set-Reg $games 'SFIO Priority' 'High' 'String'
         Save-AjustesExperimentaisAtivos @($ativos + $itens)
-        Save-Backup
+        $null = Save-Backup
         Write-Log '  + Perfil multimídia experimental aplicado (vale após reiniciar). Meça o FPS para comparar.' 'OK'
     }
 }
@@ -1960,18 +1882,7 @@ function Invoke-Restaurar {
     foreach ($e in $entradas) {
         try {
             switch ($e.Kind) {
-                'Registry' {
-                    if ($e.Existed) {
-                        if (-not (Test-Path $e.Path)) { New-Item -Path $e.Path -Force | Out-Null }
-                        $valor = if ($e.Type -eq 'DWord') { [int]$e.Value } else { [string]$e.Value }
-                        New-ItemProperty -Path $e.Path -Name $e.Name -Value $valor -PropertyType $e.Type -Force | Out-Null
-                    } else {
-                        Remove-ItemProperty -Path $e.Path -Name $e.Name -ErrorAction SilentlyContinue
-                    }
-                }
-                'RegKeyCriada' {
-                    if ((Test-Path $e.Path) -and (Test-ChaveVazia $e.Path)) { Remove-Item -Path $e.Path -Recurse -Force }
-                }
+                { $_ -in 'Registry', 'RegKeyCriada' } { [void](Restore-EntradaRegistro $e) }
                 'PowerPlan' { & powercfg.exe /setactive $e.Value }
                 'MMAgent' {
                     if ($e.Value) { Enable-MMAgent -MemoryCompression -ErrorAction Stop }
@@ -1990,8 +1901,7 @@ function Invoke-Restaurar {
     }
     # Os ajustes experimentais voltaram ao original junto com o backup
     Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
-    Move-Item -Path $Script:BackupFile -Destination (Join-Path $Script:DataDir ('backup-jogos-restaurado-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))) -Force
-    $Script:Backup.Clear(); $Script:BackupChaves.Clear()
+    Move-BackupParaHistorico 'backup-jogos-restaurado'
     Write-Log "Restaurado ($($entradas.Count) itens). Reinicie o computador." 'OK'
 }
 

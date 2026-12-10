@@ -79,7 +79,7 @@ if (-not $SemAnalisador -and -not $Conformidade) {
         Write-Host ''
         Write-Host '== PSScriptAnalyzer ==' -ForegroundColor Cyan
         $config = Join-Path $PSScriptRoot 'PSScriptAnalyzerSettings.psd1'
-        $achados = @(Get-ChildItem -Path $raiz -Filter '*.ps1' -File | ForEach-Object {
+        $achados = @(Get-ChildItem -Path $raiz -File | Where-Object { $_.Extension -in '.ps1', '.psm1' } | ForEach-Object {
             Invoke-ScriptAnalyzer -Path $_.FullName -Settings $config
         })
         $achados | Select-Object ScriptName, Line, Severity, RuleName, Message |

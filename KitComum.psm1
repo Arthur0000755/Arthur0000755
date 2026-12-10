@@ -1,0 +1,360 @@
+﻿#Requires -Version 5.1
+<#
+    Módulo comum do kit AG Vexa: log, confirmação, leitura de JSON, backup e registro.
+    Usado pelo Otimizar-Windows.ps1 e pelo Otimizar-Jogos.ps1 (fica na mesma pasta).
+
+    Regras que valem para toda alteração feita por aqui:
+      - o valor ORIGINAL é gravado no arquivo de backup ANTES da alteração;
+      - se o backup não puder ser gravado, a alteração é BLOQUEADA e o motivo vai para o log;
+      - no modo simulação nada é alterado (nem o backup);
+      - o registro só é alterado se a versão do Windows for compatível, se a chave existir
+        (quando exigido) e se o tipo do valor atual for o mesmo do valor novo.
+#>
+
+$Script:Estado = @{
+    DataDir       = $null
+    BackupFile    = $null
+    LogFile       = $null
+    Simular       = $false
+    NaoInterativo = $false
+    Backup        = (New-Object System.Collections.ArrayList)
+    Chaves        = @{}
+    Build         = $null
+    BackupInvalido = $false
+}
+
+# Prepara o módulo. Chamado uma vez pelo script, logo depois de pedir administrador.
+function Initialize-KitComum {
+    param(
+        [Parameter(Mandatory)][string]$DataDir,
+        [Parameter(Mandatory)][string]$BackupFile,
+        [Parameter(Mandatory)][string]$LogFile,
+        [switch]$Simular,
+        [switch]$NaoInterativo
+    )
+    $Script:Estado.DataDir = $DataDir
+    $Script:Estado.BackupFile = $BackupFile
+    $Script:Estado.LogFile = $LogFile
+    $Script:Estado.Simular = [bool]$Simular
+    $Script:Estado.NaoInterativo = [bool]$NaoInterativo
+    $Script:Estado.Backup = New-Object System.Collections.ArrayList
+    $Script:Estado.Chaves = @{}
+    $Script:Estado.BackupInvalido = $false
+    New-Item -Path $DataDir -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
+}
+
+# Troca o arquivo de log (ex.: o modo automático grava num log próprio)
+function Set-ArquivoLog([string]$Caminho) { $Script:Estado.LogFile = $Caminho }
+
+# ---------------------------------------------------------------------------
+# Log e confirmação
+# ---------------------------------------------------------------------------
+function Write-Log {
+    param(
+        [string]$Mensagem,
+        [ValidateSet('INFO', 'OK', 'AVISO', 'ERRO', 'TITULO')][string]$Nivel = 'INFO'
+    )
+    $cor = switch ($Nivel) {
+        'OK'     { 'Green' }
+        'AVISO'  { 'Yellow' }
+        'ERRO'   { 'Red' }
+        'TITULO' { 'Cyan' }
+        default  { 'Gray' }
+    }
+    if ($Nivel -eq 'TITULO') { Write-Host '' }
+    Write-Host $Mensagem -ForegroundColor $cor
+    if ($Script:Estado.LogFile) {
+        try {
+            Add-Content -Path $Script:Estado.LogFile -Encoding UTF8 `
+                -Value ('[{0:HH:mm:ss}] [{1}] {2}' -f (Get-Date), $Nivel, $Mensagem) -ErrorAction Stop
+        } catch {
+            # O log é só um registro extra: a mensagem já apareceu na tela.
+            Write-Verbose "Log indisponível: $($_.Exception.Message)"
+        }
+    }
+}
+
+function Confirm-Acao {
+    param([string]$Pergunta, [bool]$Padrao = $false)
+    if ($Script:Estado.NaoInterativo) { return $Padrao }
+    $sufixo = if ($Padrao) { '[S/n]' } else { '[s/N]' }
+    $resposta = Read-Host "$Pergunta $sufixo"
+    if ([string]::IsNullOrWhiteSpace($resposta)) { return $Padrao }
+    return $resposta.Trim().ToUpper().StartsWith('S')
+}
+
+# ---------------------------------------------------------------------------
+# JSON
+# ---------------------------------------------------------------------------
+# Devolve os itens de uma lista JSON um por um. No Windows PowerShell 5.1 o
+# ConvertFrom-Json entrega a lista inteira como um único objeto; também desfaz listas
+# aninhadas gravadas por versões anteriores do kit.
+function Expand-ListaJson($Item) {
+    if ($null -eq $Item) { return }
+    if ($Item -is [System.Array]) { foreach ($i in $Item) { Expand-ListaJson $i } }
+    else { $Item }
+}
+
+function Read-ListaJson([string]$Arquivo) {
+    $dados = Get-Content -LiteralPath $Arquivo -Raw -Encoding UTF8 | ConvertFrom-Json
+    Expand-ListaJson $dados
+}
+
+# Grava o texto num arquivo temporário e troca de uma vez: um arquivo pela metade
+# (falta de energia, disco cheio) nunca substitui o anterior.
+function Write-ArquivoSeguro([string]$Caminho, [string]$Texto) {
+    $temporario = "$Caminho.tmp"
+    [System.IO.File]::WriteAllText($temporario, $Texto, (New-Object System.Text.UTF8Encoding($true)))
+    if (Test-Path -LiteralPath $Caminho) {
+        [System.IO.File]::Replace($temporario, $Caminho, $null)
+    } else {
+        [System.IO.File]::Move($temporario, $Caminho)
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Backup (guarda só o estado ORIGINAL de cada item, mesmo rodando várias vezes)
+# ---------------------------------------------------------------------------
+function Get-ChaveBackup($Entrada) { '{0}|{1}|{2}' -f $Entrada.Kind, $Entrada.Path, $Entrada.Name }
+
+# Carrega o backup existente (inclusive os gravados por versões anteriores).
+# Devolve $false se o arquivo existir mas não puder ser lido: nesse caso nada deve
+# ser alterado, para não sobrescrever os valores originais guardados nele.
+function Import-Backup {
+    $Script:Estado.Backup = New-Object System.Collections.ArrayList
+    $Script:Estado.Chaves = @{}
+    $Script:Estado.BackupInvalido = $false
+    if (-not (Test-Path -LiteralPath $Script:Estado.BackupFile)) { return $true }
+    try {
+        foreach ($entrada in @(Read-ListaJson $Script:Estado.BackupFile)) {
+            if (-not ($entrada.PSObject.Properties.Name -contains 'Kind')) { continue }
+            [void]$Script:Estado.Backup.Add($entrada)
+            $Script:Estado.Chaves[(Get-ChaveBackup $entrada)] = $true
+        }
+        return $true
+    } catch {
+        Write-Log "Não foi possível ler o backup existente ($($Script:Estado.BackupFile)): $($_.Exception.Message)" 'ERRO'
+        Write-Log 'Para não perder os valores originais guardados nele, nenhuma alteração será feita.' 'ERRO'
+        $Script:Estado.BackupInvalido = $true
+        return $false
+    }
+}
+
+# Grava o backup no disco. Devolve $true se gravou (ou se não havia nada a gravar).
+function Save-Backup {
+    if ($Script:Estado.Simular -or $Script:Estado.Backup.Count -eq 0) { return $true }
+    if ($Script:Estado.BackupInvalido) { return $false }
+    try {
+        $json = ConvertTo-Json -InputObject $Script:Estado.Backup.ToArray() -Depth 5
+        Write-ArquivoSeguro $Script:Estado.BackupFile $json
+        return $true
+    } catch {
+        Write-Log "Não foi possível gravar o backup: $($_.Exception.Message)" 'ERRO'
+        return $false
+    }
+}
+
+# Registra o estado original de um item e grava o backup no disco NA HORA.
+# Devolve $true se o backup está garantido; $false = NÃO altere o item.
+function Add-Backup([hashtable]$Entrada) {
+    if ($Script:Estado.Simular) { return $true }
+    $chave = Get-ChaveBackup $Entrada
+    if ($Script:Estado.Chaves.ContainsKey($chave)) { return $true }   # o original já está guardado
+    $objeto = [pscustomobject]$Entrada
+    [void]$Script:Estado.Backup.Add($objeto)
+    $Script:Estado.Chaves[$chave] = $true
+    if (Save-Backup) { return $true }
+    # Não gravou: desfaz na memória e avisa que a alteração foi bloqueada
+    $Script:Estado.Backup.Remove($objeto)
+    $Script:Estado.Chaves.Remove($chave)
+    Write-Log "  ! Alteração BLOQUEADA: sem backup de $($Entrada.Kind) $($Entrada.Path)\$($Entrada.Name)" 'ERRO'
+    return $false
+}
+
+# Entrada guardada no backup para o item (ou $null)
+function Get-EntradaBackup([string]$Kind, [string]$Path, [string]$Name) {
+    $Script:Estado.Backup | Where-Object { $_.Kind -eq $Kind -and $_.Path -eq $Path -and $_.Name -eq $Name } |
+        Select-Object -First 1
+}
+
+function Get-EntradasBackup { @($Script:Estado.Backup) }
+
+# Depois de restaurar: guarda o backup como histórico e começa um novo
+function Move-BackupParaHistorico([string]$Prefixo) {
+    if (Test-Path -LiteralPath $Script:Estado.BackupFile) {
+        $destino = Join-Path $Script:Estado.DataDir ('{0}-{1:yyyyMMdd-HHmmss}.json' -f $Prefixo, (Get-Date))
+        Move-Item -LiteralPath $Script:Estado.BackupFile -Destination $destino -Force
+    }
+    $Script:Estado.Backup = New-Object System.Collections.ArrayList
+    $Script:Estado.Chaves = @{}
+}
+
+# ---------------------------------------------------------------------------
+# Registro
+# ---------------------------------------------------------------------------
+# Número de build do Windows (ex.: 19045 = Windows 10 22H2, 22631 = Windows 11 23H2)
+function Get-BuildWindows {
+    if (-not $Script:Estado.Build) {
+        $valor = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).CurrentBuildNumber
+        $Script:Estado.Build = if ($valor) { [int]$valor } else { [Environment]::OSVersion.Version.Build }
+    }
+    $Script:Estado.Build
+}
+
+function Get-Reg([string]$Path, [string]$Name) {
+    $item = Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
+    if ($item) { $item.$Name }
+}
+
+# Valor como o Windows guarda (DWORD sempre como Int32: 0xFFFFFFFF = -1)
+function Get-ValorRegistroBruto([string]$Path, [string]$Name) {
+    $chave = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (-not $chave) { return $null }
+    $chave.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+}
+
+# Verdadeiro se a chave (e as subchaves) não têm nenhum valor
+function Test-ChaveVazia([string]$Path) {
+    $item = Get-Item -Path $Path -ErrorAction SilentlyContinue
+    if (-not $item) { return $true }
+    if ($item.ValueCount -gt 0) { return $false }
+    foreach ($sub in @(Get-ChildItem -Path $Path -ErrorAction SilentlyContinue)) {
+        if (-not (Test-ChaveVazia $sub.PSPath)) { return $false }
+    }
+    return $true
+}
+
+# Converte o valor para o tipo do registro. Lança erro se o valor não couber no tipo.
+function ConvertTo-ValorRegistro($Valor, [string]$Tipo) {
+    switch ($Tipo) {
+        'DWord' {
+            $numero = [long]$Valor
+            if ($numero -lt [int]::MinValue -or $numero -gt [uint32]::MaxValue) { throw "valor $Valor não cabe em DWORD" }
+            if ($numero -gt [int]::MaxValue) { $numero -= 4294967296 }   # 0xFFFFFFFF -> -1 (mesmos bits)
+            return [int]$numero
+        }
+        'QWord'       { return [long]$Valor }
+        'Binary'      { return ,([byte[]]@($Valor)) }
+        'MultiString' { return ,([string[]]@($Valor)) }
+        default       { return [string]$Valor }
+    }
+}
+
+# Guarda o valor atual (ou que ele não existia) no backup. $true = backup garantido.
+function Backup-ValorRegistro([string]$Path, [string]$Name) {
+    $entrada = @{ Kind = 'Registry'; Path = $Path; Name = $Name; Existed = $false; Value = $null; Type = $null }
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path
+        if ($item.GetValueNames() -contains $Name) {
+            $entrada.Existed = $true
+            $entrada.Value = $item.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+            $entrada.Type = $item.GetValueKind($Name).ToString()
+        }
+    }
+    Add-Backup $entrada
+}
+
+<#
+    Grava um valor no registro com todas as verificações:
+      -BuildMinimo  só altera a partir deste build do Windows (ex.: 22000 = Windows 11)
+      -ExigirChave  só altera se a chave já existir (ajuste de um componente que precisa estar instalado)
+      -PassThru     devolve $true se gravou (ou se já estava com o valor), $false se não alterou
+    O tipo do valor atual precisa ser o mesmo do novo; valores iguais não são regravados.
+#>
+function Set-Reg {
+    param(
+        [Parameter(Mandatory, Position = 0)][string]$Path,
+        [Parameter(Mandatory, Position = 1)][AllowEmptyString()][string]$Name,
+        [Parameter(Position = 2)]$Value,
+        [Parameter(Position = 3)][ValidateSet('DWord', 'QWord', 'String', 'ExpandString', 'Binary', 'MultiString')]
+        [string]$Type = 'DWord',
+        [int]$BuildMinimo = 0,
+        [switch]$ExigirChave,
+        [switch]$PassThru
+    )
+    $alvo = "$Path\$Name"
+    $resultado = $false
+    try {
+        if ($Path -notmatch '^(HKLM|HKCU):\\') { throw 'caminho fora de HKLM/HKCU' }
+        if ($BuildMinimo -gt 0 -and (Get-BuildWindows) -lt $BuildMinimo) {
+            Write-Log "  - $alvo não alterado: exige o build $BuildMinimo do Windows ou mais novo (este é $(Get-BuildWindows))"
+            return
+        }
+        $existeChave = Test-Path -LiteralPath $Path
+        if (-not $existeChave -and $ExigirChave) {
+            Write-Log "  - $alvo não alterado: a chave não existe nesta versão do Windows" 'AVISO'
+            return
+        }
+        $novo = ConvertTo-ValorRegistro $Value $Type
+        if ($existeChave) {
+            $item = Get-Item -LiteralPath $Path
+            if ($item.GetValueNames() -contains $Name) {
+                $tipoAtual = $item.GetValueKind($Name).ToString()
+                if ($tipoAtual -ne $Type) {
+                    Write-Log "  ! $alvo não alterado: o valor atual é $tipoAtual e o novo seria $Type" 'AVISO'
+                    return
+                }
+                $atual = $item.GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+                if ((@($atual) -join "`n") -ceq (@($novo) -join "`n")) { $resultado = $true; return }   # já está assim
+            }
+        }
+        if ($Script:Estado.Simular) {
+            Write-Log "  [simulação] $alvo = $Value"
+            $resultado = $true
+            return
+        }
+
+        # Backup ANTES de alterar: se não gravar, não altera
+        if (-not $existeChave) {
+            # Guarda a chave mais alta que será criada, para apagá-la ao restaurar
+            $nova = $Path
+            $pai = Split-Path $Path -Parent
+            while ($pai -and -not (Test-Path -LiteralPath $pai)) { $nova = $pai; $pai = Split-Path $pai -Parent }
+            if (-not (Add-Backup @{ Kind = 'RegKeyCriada'; Path = $nova; Name = '' })) { return }
+        }
+        if (-not (Backup-ValorRegistro $Path $Name)) { return }
+
+        if (-not $existeChave) { New-Item -Path $Path -Force -ErrorAction Stop | Out-Null }
+        New-ItemProperty -Path $Path -Name $Name -Value $novo -PropertyType $Type -Force -ErrorAction Stop | Out-Null
+        $resultado = $true
+    } catch {
+        Write-Log "  Falha ao gravar $alvo : $($_.Exception.Message)" 'ERRO'
+    } finally {
+        if ($PassThru) { $resultado }
+    }
+}
+
+# Desfaz uma entrada de registro do backup ('Registry' ou 'RegKeyCriada').
+# Devolve $true se a entrada era de registro (tratada aqui).
+function Restore-EntradaRegistro($Entrada) {
+    switch ($Entrada.Kind) {
+        'Registry' {
+            if ($Entrada.Existed) {
+                if (-not (Test-Path -LiteralPath $Entrada.Path)) { New-Item -Path $Entrada.Path -Force | Out-Null }
+                $tipo = if ($Entrada.Type) { [string]$Entrada.Type } else { 'DWord' }
+                New-ItemProperty -Path $Entrada.Path -Name $Entrada.Name -Value (ConvertTo-ValorRegistro $Entrada.Value $tipo) `
+                    -PropertyType $tipo -Force -ErrorAction Stop | Out-Null
+            } else {
+                Remove-ItemProperty -Path $Entrada.Path -Name $Entrada.Name -ErrorAction SilentlyContinue
+            }
+            return $true
+        }
+        'RegKeyCriada' {
+            # Só apaga se continuar vazia (nada de outro programa é removido)
+            if ((Test-Path -LiteralPath $Entrada.Path) -and (Test-ChaveVazia $Entrada.Path)) {
+                Remove-Item -LiteralPath $Entrada.Path -Recurse -Force -ErrorAction Stop
+            }
+            return $true
+        }
+    }
+    return $false
+}
+
+Export-ModuleMember -Function @(
+    'Initialize-KitComum', 'Set-ArquivoLog', 'Write-Log', 'Confirm-Acao',
+    'Expand-ListaJson', 'Read-ListaJson', 'Write-ArquivoSeguro',
+    'Get-ChaveBackup', 'Import-Backup', 'Save-Backup', 'Add-Backup', 'Get-EntradaBackup', 'Get-EntradasBackup',
+    'Move-BackupParaHistorico',
+    'Get-BuildWindows', 'Get-Reg', 'Get-ValorRegistroBruto', 'Test-ChaveVazia', 'ConvertTo-ValorRegistro',
+    'Backup-ValorRegistro', 'Set-Reg', 'Restore-EntradaRegistro'
+)
