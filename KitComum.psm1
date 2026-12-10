@@ -1,6 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
-    Módulo comum do kit AG Vexa: log, confirmação, leitura de JSON, backup e registro.
+    Módulo comum do kit AG Vexa: log, confirmação, leitura de JSON, backup, registro
+    e medição antes e depois (E5).
     Usado pelo Otimizar-Windows.ps1 e pelo Otimizar-Jogos.ps1 (fica na mesma pasta).
 
     Regras que valem para toda alteração feita por aqui:
@@ -23,6 +24,7 @@ $Script:Estado = @{
     BackupInvalido = $false
     CatalogoFile  = (Join-Path $PSScriptRoot 'Catalogo-Ajustes.json')
     DiarioFile    = $null
+    MedicoesFile  = $null   # histórico da medição do sistema (E5)
     Origem        = ''      # script que está usando o módulo (vai para o diário)
     Catalogo      = $null   # carregado na primeira vez que for usado
 }
@@ -42,6 +44,7 @@ function Initialize-KitComum {
     $Script:Estado.Catalogo = $null
     $Script:Estado.DataDir = $DataDir
     $Script:Estado.DiarioFile = Join-Path $DataDir 'diario-alteracoes.json'
+    $Script:Estado.MedicoesFile = Join-Path $DataDir 'medicoes-sistema.json'
     $Script:Estado.Origem = $Origem
     $Script:Estado.BackupFile = $BackupFile
     $Script:Estado.LogFile = $LogFile
@@ -803,6 +806,373 @@ function Restore-EntradaRegistro($Entrada) {
     return $false
 }
 
+# ---------------------------------------------------------------------------
+# Medição antes e depois (E5)
+# ---------------------------------------------------------------------------
+# Regra: toda métrica tem um valor MEDIDO agora, por uma fonte do Windows (ou do
+# driver), ou fica "indisponível" com o motivo. Nada é estimado nem preenchido com zero.
+# Os números servem para comparar o mesmo PC antes e depois; não são nota nem pontuação.
+
+# Mede uma métrica. $Medir devolve um número ou lança erro com o motivo.
+function Get-Metrica {
+    param(
+        [string]$Id, [string]$Nome, [string]$Unidade,
+        [ValidateSet('menor', 'maior', '')][string]$Melhor = '',
+        [string]$Fonte, [scriptblock]$Medir
+    )
+    $metrica = [ordered]@{ Id = $Id; Nome = $Nome; Valor = $null; Unidade = $Unidade; Melhor = $Melhor; Fonte = $Fonte; Motivo = '' }
+    try {
+        $valor = @(& $Medir)
+        if ($valor.Count -ne 1 -or $null -eq $valor[0]) { throw 'a fonte não devolveu um valor' }
+        $numero = [double]$valor[0]
+        if ([double]::IsNaN($numero) -or [double]::IsInfinity($numero)) { throw 'a fonte devolveu um valor inválido' }
+        $metrica.Valor = [math]::Round($numero, 1)
+    } catch {
+        $metrica.Motivo = $_.Exception.Message
+    }
+    [pscustomobject]$metrica
+}
+
+function Get-Media([double[]]$Valores) {
+    if (-not $Valores -or $Valores.Count -eq 0) { throw 'nenhuma amostra coletada' }
+    ($Valores | Measure-Object -Average).Average
+}
+
+function Get-CaminhoNvidiaSmi {
+    $cmd = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $caminho = Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+    if (Test-Path -LiteralPath $caminho) { return $caminho }
+    return $null
+}
+
+# Um valor da primeira placa NVIDIA (ex.: temperature.gpu, clocks.gr) pelo nvidia-smi do driver
+function Get-ValorNvidiaSmi([string]$Campo) {
+    $smi = Get-CaminhoNvidiaSmi
+    if (-not $smi) { throw 'nvidia-smi não encontrado (só placas NVIDIA; em AMD/Intel use o software do fabricante)' }
+    $saida = @(& $smi "--query-gpu=$Campo" '--format=csv,noheader,nounits' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $saida.Count -eq 0) { throw "nvidia-smi não informou $Campo" }
+    $texto = "$($saida[0])".Trim()
+    $numero = 0.0
+    if (-not [double]::TryParse($texto, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$numero)) {
+        throw "nvidia-smi devolveu '$texto' para $Campo"
+    }
+    $numero
+}
+
+# Uso da GPU como o Gerenciador de Tarefas: soma por tipo de motor (3D, cópia, vídeo...) e pega o maior
+function Get-UsoGpuAgora {
+    $motores = @(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop)
+    if ($motores.Count -eq 0) { throw 'contadores de GPU vazios' }
+    $porTipo = @{}
+    foreach ($m in $motores) {
+        if ($m.Name -match 'engtype_(.+)$') { $porTipo[$Matches[1]] = [double]$porTipo[$Matches[1]] + [double]$m.UtilizationPercentage }
+    }
+    if ($porTipo.Count -eq 0) { throw 'contadores de GPU sem tipo de motor' }
+    [math]::Min(100, ($porTipo.Values | Measure-Object -Maximum).Maximum)
+}
+
+# Frequência real da CPU (varia com o turbo e a economia de energia)
+function Get-FrequenciaCpuAgora {
+    $p = Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ProcessorInformation -Filter "Name='_Total'" -ErrorAction Stop
+    if (-not $p -or -not $p.ProcessorFrequency) { throw 'contador de frequência da CPU indisponível' }
+    [double]$p.ProcessorFrequency * [double]$p.PercentProcessorPerformance / 100
+}
+
+function Get-UsoCpuAgora {
+    $p = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop
+    if (-not $p) { throw 'contador de uso da CPU indisponível' }
+    [double]$p.PercentProcessorTime
+}
+
+# Duração do último boot registrada pelo próprio Windows (evento 100 do Diagnostics-Performance).
+# Só vale se o evento for deste boot: com a inicialização rápida ou logo depois de ligar ele não existe.
+function Get-TempoBootSegundos {
+    $ultimoBoot = (Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime
+    $eventos = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Diagnostics-Performance/Operational'; Id = 100 } `
+            -MaxEvents 1 -ErrorAction Stop)
+    if ($eventos.Count -eq 0) { throw 'o Windows não registrou a duração de nenhum boot' }
+    if ($eventos[0].TimeCreated -lt $ultimoBoot) {
+        throw 'o Windows ainda não registrou este boot (o registro sai alguns minutos depois de ligar; com a inicialização rápida ativa ele não é feito)'
+    }
+    $dado = ([xml]$eventos[0].ToXml()).Event.EventData.Data | Where-Object { $_.Name -eq 'BootTime' } | Select-Object -First 1
+    if (-not $dado) { throw 'o evento de boot não tem a duração (BootTime)' }
+    [double]$dado.'#text' / 1000
+}
+
+# Temperatura da zona térmica ACPI (placa-mãe/BIOS). Muitos PCs não informam ou informam um valor fixo.
+function Get-TemperaturaAcpi {
+    $zonas = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop)
+    $graus = @($zonas | ForEach-Object { [double]$_.CurrentTemperature / 10 - 273.15 } | Where-Object { $_ -gt 0 -and $_ -lt 125 })
+    if ($graus.Count -eq 0) { throw 'a BIOS não informa temperatura válida pelo ACPI' }
+    ($graus | Measure-Object -Maximum).Maximum
+}
+
+# Mede o PC parado, por $Segundos segundos. Feche os programas abertos antes.
+function Get-MedicaoSistema {
+    param([string]$Rotulo = '', [ValidateRange(3, 300)][int]$Segundos = 20)
+    $so = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $nucleos = [Environment]::ProcessorCount
+    $cpuAntes = @{}
+    foreach ($p in Get-Process -ErrorAction SilentlyContinue) {
+        try { $cpuAntes[$p.Id] = $p.TotalProcessorTime.TotalSeconds } catch { Write-Verbose "sem acesso a $($p.Name)" }
+    }
+    $relogio = [Diagnostics.Stopwatch]::StartNew()
+
+    # Amostras a cada segundo; a primeira de cada contador é descartada (o Windows ainda não tem o intervalo)
+    $amostras = @{ Cpu = New-Object System.Collections.Generic.List[double]; Gpu = New-Object System.Collections.Generic.List[double]
+        Freq = New-Object System.Collections.Generic.List[double] }
+    $erros = @{}
+    for ($i = 0; $i -le $Segundos; $i++) {
+        foreach ($par in @(@('Cpu', { Get-UsoCpuAgora }), @('Gpu', { Get-UsoGpuAgora }), @('Freq', { Get-FrequenciaCpuAgora }))) {
+            if ($erros.ContainsKey($par[0])) { continue }
+            try {
+                $v = & $par[1]
+                if ($i -gt 0) { $amostras[$par[0]].Add([double]$v) }
+            } catch { $erros[$par[0]] = $_.Exception.Message }
+        }
+        if ($i -lt $Segundos) { Start-Sleep -Seconds 1 }
+    }
+    $relogio.Stop()
+    $janela = $relogio.Elapsed.TotalSeconds
+
+    # Processos que mais usaram CPU e memória durante a medição (consumo em segundo plano)
+    $processos = @(Get-Process -ErrorAction SilentlyContinue)
+    $porCpu = foreach ($p in $processos) {
+        if (-not $cpuAntes.ContainsKey($p.Id)) { continue }
+        try { $agora = $p.TotalProcessorTime.TotalSeconds } catch { continue }
+        [pscustomobject]@{ Nome = $p.ProcessName; CpuPct = [math]::Round(($agora - $cpuAntes[$p.Id]) / ($janela * $nucleos) * 100, 1) }
+    }
+    $maiores = [pscustomobject]@{
+        Cpu     = @($porCpu | Where-Object { $_.Nome -ne 'Idle' } | Sort-Object CpuPct -Descending | Select-Object -First 5)
+        Memoria = @($processos | Sort-Object PrivateMemorySize64 -Descending | Select-Object -First 5 |
+                ForEach-Object { [pscustomobject]@{ Nome = $_.ProcessName; MemoriaMB = [math]::Round($_.PrivateMemorySize64 / 1MB) } })
+    }
+
+    $metricas = @(
+        Get-Metrica 'RamEmUso' 'RAM em uso' 'MB' 'menor' 'Win32_OperatingSystem' {
+            if (-not $so) { throw 'Win32_OperatingSystem indisponível' }
+            ([double]$so.TotalVisibleMemorySize - [double]$so.FreePhysicalMemory) / 1024
+        }
+        Get-Metrica 'MemoriaComprometida' 'Memória comprometida (RAM + arquivo de paginação)' 'MB' 'menor' 'Win32_PerfFormattedData_PerfOS_Memory' {
+            [double](Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop).CommittedBytes / 1MB
+        }
+        Get-Metrica 'CpuRepouso' 'CPU em repouso' '%' 'menor' "média de $Segundos s (contador de desempenho)" {
+            if ($erros.Cpu) { throw $erros.Cpu }; Get-Media $amostras.Cpu.ToArray()
+        }
+        Get-Metrica 'FrequenciaCpu' 'Frequência da CPU' 'MHz' '' "média de $Segundos s (contador de desempenho)" {
+            if ($erros.Freq) { throw $erros.Freq }; Get-Media $amostras.Freq.ToArray()
+        }
+        Get-Metrica 'GpuRepouso' 'GPU em repouso' '%' 'menor' "média de $Segundos s (contadores de GPU do Windows)" {
+            if ($erros.Gpu) { throw "contadores de GPU indisponíveis ($($erros.Gpu))" }; Get-Media $amostras.Gpu.ToArray()
+        }
+        Get-Metrica 'Processos' 'Processos ativos' '' 'menor' 'Get-Process' { $processos.Count }
+        Get-Metrica 'Servicos' 'Serviços em execução' '' 'menor' 'Get-Service' {
+            @(Get-Service -ErrorAction Stop | Where-Object Status -eq 'Running').Count
+        }
+        Get-Metrica 'ProgramasInicializacao' 'Programas na inicialização' '' 'menor' 'Win32_StartupCommand' {
+            @(Get-CimInstance -ClassName Win32_StartupCommand -ErrorAction Stop).Count
+        }
+        Get-Metrica 'TempoBoot' 'Tempo de inicialização (último boot)' 's' 'menor' 'evento 100 do Diagnostics-Performance' { Get-TempoBootSegundos }
+        Get-Metrica 'TemperaturaAcpi' 'Temperatura da zona térmica (ACPI)' '°C' 'menor' 'MSAcpi_ThermalZoneTemperature' { Get-TemperaturaAcpi }
+        Get-Metrica 'TemperaturaGpu' 'Temperatura da GPU' '°C' 'menor' 'nvidia-smi' { Get-ValorNvidiaSmi 'temperature.gpu' }
+        Get-Metrica 'FrequenciaGpu' 'Frequência da GPU' 'MHz' '' 'nvidia-smi' { Get-ValorNvidiaSmi 'clocks.gr' }
+    )
+
+    [pscustomobject]@{
+        Data            = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        Rotulo          = $Rotulo
+        Build           = if ($so) { [int]$so.BuildNumber } else { $null }
+        MinutosLigado   = if ($so) { [math]::Round(((Get-Date) - $so.LastBootUpTime).TotalMinutes) } else { $null }
+        Segundos        = $Segundos
+        Metricas        = $metricas
+        MaioresConsumos = $maiores
+    }
+}
+
+function Get-MedicoesSistema {
+    if (-not (Test-Path -LiteralPath $Script:Estado.MedicoesFile)) { return }
+    Read-ListaJson $Script:Estado.MedicoesFile
+}
+
+# Acrescenta a medição ao histórico. Se o histórico existente estiver ilegível, não grava
+# por cima: avisa e devolve $false (as medições antigas ficam intactas).
+function Save-MedicaoSistema($Medicao) {
+    if ($Script:Estado.Simular) { Write-Log '[SIMULAÇÃO] A medição não foi gravada no histórico.' 'AVISO'; return $false }
+    try {
+        $lista = @(Get-MedicoesSistema)
+    } catch {
+        Write-Log "O histórico de medições $($Script:Estado.MedicoesFile) está ilegível: $($_.Exception.Message)" 'ERRO'
+        Write-Log 'A medição NÃO foi gravada, para não apagar as anteriores. Mova ou corrija o arquivo.' 'ERRO'
+        return $false
+    }
+    try {
+        Write-ArquivoSeguro $Script:Estado.MedicoesFile (ConvertTo-Json -InputObject (@($lista) + $Medicao) -Depth 6)
+        return $true
+    } catch {
+        Write-Log "Não foi possível gravar a medição: $($_.Exception.Message)" 'ERRO'
+        return $false
+    }
+}
+
+function Format-Metrica($Metrica) {
+    if ($null -eq $Metrica -or $null -eq $Metrica.Valor) { return 'indisponível' }
+    $texto = if ($Metrica.Unidade) { "{0:N1} {1}" -f [double]$Metrica.Valor, $Metrica.Unidade } else { '{0:N0}' -f [double]$Metrica.Valor }
+    $texto
+}
+
+# Compara duas medições, métrica por métrica. Só compara o que foi medido nas duas.
+function Compare-MedicoesSistema($Antes, $Depois) {
+    $linhas = foreach ($ma in @($Antes.Metricas)) {
+        $md = @($Depois.Metricas) | Where-Object Id -eq $ma.Id | Select-Object -First 1
+        $linha = [ordered]@{ Id = $ma.Id; Nome = $ma.Nome; Antes = Format-Metrica $ma; Depois = Format-Metrica $md
+            Diferenca = $null; Percentual = $null; Resultado = 'indisponível' }
+        if ($null -ne $ma.Valor -and $md -and $null -ne $md.Valor) {
+            $diferenca = [double]$md.Valor - [double]$ma.Valor
+            $linha.Diferenca = [math]::Round($diferenca, 1)
+            if ([double]$ma.Valor -ne 0) { $linha.Percentual = [math]::Round($diferenca / [math]::Abs([double]$ma.Valor) * 100, 1) }
+            $linha.Resultado = if ($diferenca -eq 0) { 'igual' }
+                elseif (-not $ma.Melhor) { 'informativo' }
+                elseif ($null -ne $linha.Percentual -and [math]::Abs($linha.Percentual) -lt 5) { 'variação pequena' }
+                elseif (($diferenca -lt 0) -eq ($ma.Melhor -eq 'menor')) { 'melhor' }
+                else { 'pior' }
+        }
+        [pscustomobject]$linha
+    }
+    $avisos = @()
+    if ($Antes.Build -and $Depois.Build -and $Antes.Build -ne $Depois.Build) {
+        $avisos += "A versão do Windows mudou ($($Antes.Build) -> $($Depois.Build)): atualizações também mudam esses números."
+    }
+    foreach ($m in @($Antes, $Depois)) {
+        if ($null -ne $m.MinutosLigado -and $m.MinutosLigado -lt 5) {
+            $avisos += "A medição '$($m.Rotulo)' foi feita $($m.MinutosLigado) min depois de ligar: o Windows ainda estava carregando."
+        }
+    }
+    if ($Antes.Segundos -ne $Depois.Segundos) { $avisos += 'As duas medições tiveram durações diferentes.' }
+    [pscustomobject]@{ Antes = $Antes; Depois = $Depois; Linhas = @($linhas); Avisos = @($avisos) }
+}
+
+# Mostra a comparação e grava o relatório em texto na pasta de dados. Devolve o caminho do relatório.
+function Show-ComparacaoMedicoes($Antes, $Depois) {
+    $c = Compare-MedicoesSistema $Antes $Depois
+    $texto = New-Object System.Collections.Generic.List[string]
+    $texto.Add('RELATÓRIO DE MEDIÇÃO: ANTES x DEPOIS')
+    $texto.Add(('Antes : {0} ({1}), build {2}, {3} min ligado' -f $Antes.Data, $Antes.Rotulo, $Antes.Build, $Antes.MinutosLigado))
+    $texto.Add(('Depois: {0} ({1}), build {2}, {3} min ligado' -f $Depois.Data, $Depois.Rotulo, $Depois.Build, $Depois.MinutosLigado))
+    $texto.Add('')
+    $texto.Add(('{0,-48} {1,16} {2,16} {3,12}  {4}' -f 'Métrica', 'Antes', 'Depois', 'Diferença', 'Resultado'))
+    foreach ($l in $c.Linhas) {
+        $dif = if ($null -eq $l.Diferenca) { '-' } elseif ($null -ne $l.Percentual) { '{0:+0.0;-0.0;0}%' -f $l.Percentual } else { '{0:+0.0;-0.0;0}' -f $l.Diferenca }
+        $texto.Add(('{0,-48} {1,16} {2,16} {3,12}  {4}' -f $l.Nome, $l.Antes, $l.Depois, $dif, $l.Resultado))
+    }
+    $texto.Add('')
+    $texto.Add('"indisponível": a métrica não pôde ser medida neste PC; nada foi estimado no lugar.')
+    $texto.Add('"variação pequena": menos de 5% de diferença, dentro do que muda de uma medição para outra.')
+    $texto.Add('Os números valem para este PC, nestas condições. Não indicam ganho em jogos: para isso, meça o FPS.')
+    foreach ($a in $c.Avisos) { $texto.Add("ATENÇÃO: $a") }
+
+    Write-Log '[Medição] Antes x depois' 'TITULO'
+    foreach ($linha in $texto) {
+        $cor = if ($linha -match '\s(melhor)$') { 'Green' } elseif ($linha -match '\s(pior)$' -or $linha -like 'ATENÇÃO*') { 'Yellow' } else { 'Gray' }
+        Write-Host $linha -ForegroundColor $cor
+    }
+    foreach ($l in $c.Linhas | Where-Object Resultado -eq 'indisponível') {
+        $motivo = @(@($Antes.Metricas) + @($Depois.Metricas) | Where-Object { $_.Id -eq $l.Id -and $_.Motivo } | Select-Object -First 1)
+        if ($motivo) { Write-Host "  $($l.Nome): indisponível ($($motivo[0].Motivo))" -ForegroundColor DarkGray }
+    }
+    $arquivo = Join-Path $Script:Estado.DataDir ('relatorio-medicao-{0:yyyyMMdd-HHmmss}.txt' -f (Get-Date))
+    try {
+        Write-ArquivoSeguro $arquivo ($texto -join "`r`n")
+        Write-Log "Relatório salvo em: $arquivo" 'OK'
+    } catch {
+        Write-Log "Não foi possível salvar o relatório: $($_.Exception.Message)" 'AVISO'
+        $arquivo = $null
+    }
+    $arquivo
+}
+
+function Show-MedicaoSistema($Medicao) {
+    Write-Log "[Medição] $($Medicao.Rotulo) - $($Medicao.Data)" 'TITULO'
+    foreach ($m in $Medicao.Metricas) {
+        $detalhe = if ($null -eq $m.Valor) { " ($($m.Motivo))" } else { '' }
+        Write-Log ('  {0,-48} {1}{2}' -f $m.Nome, (Format-Metrica $m), $detalhe)
+    }
+    $cpu = @($Medicao.MaioresConsumos.Cpu | ForEach-Object { '{0} {1:N1}%' -f $_.Nome, $_.CpuPct }) -join ', '
+    $ram = @($Medicao.MaioresConsumos.Memoria | ForEach-Object { '{0} {1:N0} MB' -f $_.Nome, $_.MemoriaMB }) -join ', '
+    if ($cpu) { Write-Log "  Mais CPU durante a medição: $cpu" }
+    if ($ram) { Write-Log "  Mais memória: $ram" }
+}
+
+# Estatísticas dos tempos de quadro (ms) de uma medição de FPS. Com poucos quadros, nada é calculado.
+function Get-EstatisticasQuadros([double[]]$Tempos) {
+    if (-not $Tempos -or $Tempos.Count -lt 10) { throw 'quadros insuficientes para calcular (mínimo 10)' }
+    $soma = 0.0
+    foreach ($t in $Tempos) { $soma += $t }
+    $media = $soma / $Tempos.Count
+    $quadrados = 0.0
+    foreach ($t in $Tempos) { $quadrados += ($t - $media) * ($t - $media) }
+    $ordenados = [double[]]$Tempos.Clone()
+    [Array]::Sort($ordenados)
+    $indice = [math]::Min($ordenados.Count - 1, [int][math]::Ceiling(0.99 * $ordenados.Count) - 1)
+    [pscustomobject]@{
+        FrametimeMedioMs  = [math]::Round($media, 2)
+        FrametimeP99Ms    = [math]::Round($ordenados[$indice], 2)
+        DesvioFrametimeMs = [math]::Round([math]::Sqrt($quadrados / $Tempos.Count), 2)
+    }
+}
+
+# Menu de medição do sistema (Otimizar-Windows [12] e Otimizar-Jogos [M])
+function Invoke-MenuMedicao {
+    do {
+        $lista = $null
+        try { $lista = @(Get-MedicoesSistema) } catch { Write-Log "Histórico de medições ilegível: $($_.Exception.Message)" 'ERRO' }
+        Write-Host ''
+        Write-Host '  MEDIÇÃO DO SISTEMA (antes x depois)' -ForegroundColor Cyan
+        Write-Host '  Mede o PC parado: RAM, CPU, GPU, processos, serviços, boot, temperatura e frequência.' -ForegroundColor Gray
+        Write-Host '  Para comparar: feche os programas, espere 5 min depois de ligar e meça antes e depois.' -ForegroundColor Gray
+        Write-Host "  Medições gravadas: $(@($lista).Count)"
+        Write-Host '  [1] Medir agora'
+        Write-Host '  [2] Comparar duas medições (gera relatório)'
+        Write-Host '  [3] Ver uma medição'
+        Write-Host '  [0] Voltar'
+        $o = (Read-Host 'Opção').Trim()
+        switch ($o) {
+            '1' {
+                $padrao = if (@($lista).Count -gt 0) { 'depois' } else { 'antes' }
+                $rotulo = Read-Host "Nome desta medição [$padrao]"
+                if ([string]::IsNullOrWhiteSpace($rotulo)) { $rotulo = $padrao }
+                Write-Host 'Medindo por 20 segundos. Não mexa no PC...' -ForegroundColor Yellow
+                $m = Get-MedicaoSistema -Rotulo $rotulo
+                Show-MedicaoSistema $m
+                if (Save-MedicaoSistema $m) { Write-Log 'Medição gravada.' 'OK' }
+            }
+            { $_ -in '2', '3' } {
+                if (@($lista).Count -lt 1 -or ($o -eq '2' -and @($lista).Count -lt 2)) {
+                    Write-Host 'Medições insuficientes. Use [1] antes e depois das otimizações.' -ForegroundColor Yellow; break
+                }
+                for ($i = 0; $i -lt $lista.Count; $i++) { Write-Host ('  [{0}] {1}  {2}' -f ($i + 1), $lista[$i].Data, $lista[$i].Rotulo) }
+                $escolher = {
+                    param($pergunta, $padrao)
+                    $r = (Read-Host "$pergunta [$padrao]").Trim()
+                    if (-not $r) { $r = "$padrao" }
+                    if ($r -match '^\d+$' -and [int]$r -ge 1 -and [int]$r -le $lista.Count) { return $lista[[int]$r - 1] }
+                    return $null
+                }
+                if ($o -eq '3') {
+                    $m = & $escolher 'Número da medição' $lista.Count
+                    if ($m) { Show-MedicaoSistema $m }
+                } else {
+                    $a = & $escolher 'Número da medição ANTES' 1
+                    $d = & $escolher 'Número da medição DEPOIS' $lista.Count
+                    if ($a -and $d) { [void](Show-ComparacaoMedicoes $a $d) } else { Write-Host 'Número inválido.' -ForegroundColor Red }
+                }
+            }
+            '0' { }
+            default { Write-Host 'Opção inválida.' -ForegroundColor Red }
+        }
+    } while ($o -ne '0')
+}
+
 Export-ModuleMember -Function @(
     'Initialize-KitComum', 'Set-ArquivoLog', 'Write-Log', 'Confirm-Acao',
     'Expand-ListaJson', 'Read-ListaJson', 'Write-ArquivoSeguro',
@@ -813,5 +1183,8 @@ Export-ModuleMember -Function @(
     'Test-CatalogoAjustes', 'Get-CatalogoAjustes', 'Get-AjusteCatalogo', 'Test-ItemCatalogo', 'Format-ValorRegistro',
     'Get-PreviaAjustes', 'Show-PreviaAjustes', 'Invoke-AjustesCatalogo',
     'Add-RegistroDiario', 'Get-DiarioAlteracoes', 'Show-DiarioAlteracoes', 'Add-AjusteEntradaAntiga',
-    'Get-CategoriaEntrada', 'Get-GrupoEntrada', 'Select-FiltroRestauracao'
+    'Get-CategoriaEntrada', 'Get-GrupoEntrada', 'Select-FiltroRestauracao',
+    'Get-Metrica', 'Get-MedicaoSistema', 'Get-MedicoesSistema', 'Save-MedicaoSistema', 'Format-Metrica',
+    'Compare-MedicoesSistema', 'Show-ComparacaoMedicoes', 'Show-MedicaoSistema', 'Get-EstatisticasQuadros',
+    'Invoke-MenuMedicao'
 )

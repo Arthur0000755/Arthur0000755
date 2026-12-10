@@ -119,6 +119,9 @@ Describe 'Conformidade: ajustes sem efeito comprovado' -Tag 'Conformidade' {
         @(Get-GravacoesRegistro 'SvcHostSplitThresholdInKB') | ForEach-Object { "$($_.Script) linha $($_.Linha)" } |
             Should -BeNullOrEmpty
     }
+    It 'nenhum script promete ganho de FPS sem medição (percentual ou "mais FPS")' {
+        Find-CodigoProibido '(?i)(at[eé]\s+\d+\s*%|\d+\s*%\s*(a mais\s+)?de\s+FPS|mais\s+FPS)' | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Conformidade: <Regra> <Valor> só com confirmação (padrão Não)' -Tag 'Conformidade' -ForEach $ajustesConfirmados {
@@ -337,6 +340,28 @@ Describe 'Conformidade: catálogo de ajustes (E3)' -Tag 'Conformidade' {
                 if ($i.Path -match 'Multimedia\\SystemProfile') { $a.Nivel | Should -Be 'Experimental' -Because $onde }
             }
         }
+    }
+}
+
+Describe 'Conformidade: medição antes e depois (E5)' -Tag 'Conformidade' {
+    It 'a latência de entrada nunca recebe um número (o kit não tem como medi-la)' {
+        Find-CodigoProibido 'LatenciaEntradaMs\s*=(?!\s*\$null)' | Should -BeNullOrEmpty
+    }
+    It 'o histórico de FPS é gravado de forma atômica (Write-ArquivoSeguro), sem Set-Content' {
+        Find-CodigoProibido 'Set-Content[^|]*FpsFile' | Should -BeNullOrEmpty
+        (Get-CodigoSemComentarios 'Otimizar-Jogos.ps1') | Should -Match 'Write-ArquivoSeguro \$Script:FpsFile'
+    }
+    It 'a medição do sistema está nos menus dos dois otimizadores' {
+        foreach ($nome in 'Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1') {
+            @(Get-ChamadasComando $nome 'Invoke-MenuMedicao').Count | Should -BeGreaterThan 0 -Because $nome
+        }
+    }
+    It 'toda métrica da medição do sistema passa pelo Get-Metrica (medida ou indisponível, nunca inventada)' {
+        $codigo = Get-CodigoSemComentarios 'KitComum.psm1'
+        $inicio = $codigo.IndexOf('$metricas = @(')
+        $inicio | Should -BeGreaterThan 0
+        $bloco = $codigo.Substring($inicio, $codigo.IndexOf('[pscustomobject]@{', $inicio) - $inicio)
+        ([regex]::Matches($bloco, '(?m)^\s*Get-Metrica ')).Count | Should -Be 12
     }
 }
 

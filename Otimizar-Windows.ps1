@@ -15,6 +15,7 @@
       - Ajustes de desempenho (energia, Game DVR, atraso de inicialização)
       - Otimização de disco conforme o tipo (HD mecânico ou SSD)
       - Remoção de aplicativos pré-instalados (bloatware)
+      - Medição do sistema antes e depois, com relatório comparativo
 
     Segurança:
       - Cria um Ponto de Restauração do Sistema antes de alterar qualquer coisa.
@@ -684,6 +685,7 @@ function Show-Menu {
     Write-Host '  [9]  Otimização de disco (detecta HD mecânico / SSD)'
     Write-Host '  [10] Remover aplicativos pré-instalados (bloatware)'
     Write-Host '  [11] Ver programas que iniciam com o Windows'
+    Write-Host '  [12] Medir o sistema (antes x depois: RAM, CPU, GPU, boot)'
     Write-Host '  [R]  Restaurar configurações originais' -ForegroundColor Yellow
     Write-Host '  [0]  Sair'
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
@@ -745,6 +747,7 @@ do {
         '9'  { Invoke-ComPontoRestauracao { Invoke-OtimizacaoDisco } }
         '10' { Invoke-ComPontoRestauracao { Invoke-RemoverBloatware } }
         '11' { Show-Inicializacao }
+        '12' { Invoke-MenuMedicao }
         'R'  {
             # Tudo, por categoria, por item ou ver o diário de alterações
             $escolha = Select-FiltroRestauracao

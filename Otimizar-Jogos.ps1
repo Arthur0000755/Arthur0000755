@@ -8,8 +8,9 @@
         XMP/EXPO desligado, memória em single channel, driver de vídeo antigo,
         notebook na bateria ou jogando na placa de vídeo integrada etc.)
     [2] Medir FPS: mostra um contador de FPS ao vivo por cima do jogo e grava o
-        FPS médio e o 1% low até você apertar Ctrl+Shift+F (ou fechar o jogo).
-        Usa o PresentMon (ferramenta gratuita e oficial da Intel). Meça ANTES e DEPOIS.
+        FPS médio, o 1% low e o frametime (médio, 99% e variação) até você apertar
+        Ctrl+Shift+F (ou fechar o jogo). Usa o PresentMon (ferramenta gratuita e
+        oficial da Intel). Meça ANTES e DEPOIS. Latência de entrada não é medida.
     [3] Otimizações para jogos: Modo de Jogo, Game DVR desligado, otimização de
         jogos em janela, aceleração do mouse desligada, plano de energia e
         verificação da memória virtual e da compressão de memória.
@@ -27,6 +28,9 @@
         Throttling, agendamento de GPU por hardware (HAGS) e perfil multimídia
         (MMCSS, experimental). Nada disso é aplicado sem confirmação.
     [9] Modo automático: liga/desliga a tarefa agendada da sessão de jogo.
+    [M] Medir o sistema em repouso (RAM, CPU, GPU, processos, boot, temperatura
+        e frequência), antes e depois, com relatório. O que não puder ser medido
+        aparece como "indisponível".
     [R] Restaurar: desfaz tudo o que este script alterou.
 
     O backup fica em %ProgramData%\OtimizadorWindows\backup-jogos.json.
@@ -648,11 +652,11 @@ function Invoke-Verificacao {
                 if ([int]$bar.Groups[1].Value -gt 256) {
                     & $ok "Resizable BAR ativo ($($g.Name))"
                 } elseif ($g.Name -match 'RTX\s*[345]0\d0') {
-                    & $ruim 'Resizable BAR desligado' 'Na BIOS: ligue "Above 4G Decoding" e "Re-Size BAR Support" (o CSM precisa estar desligado). Até 10% de FPS em vários jogos.'; $problemas++
+                    & $ruim 'Resizable BAR desligado' 'Na BIOS: ligue "Above 4G Decoding" e "Re-Size BAR Support" (o CSM precisa estar desligado). O efeito varia por jogo e placa: meça com a opção [2] antes e depois.'; $problemas++
                 }
             }
         } elseif ($g.Name -match 'Arc.*\b[AB]\d{3}') {
-            Write-Host '  [i]    Placas Intel Arc perdem MUITO desempenho sem Resizable BAR: confira na BIOS ("Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
+            Write-Host '  [i]    A Intel exige Resizable BAR nas placas Arc para o desempenho previsto: confira na BIOS ("Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
         } elseif ($g.Name -match 'RX\s*[6-9]\d{3}') {
             Write-Host '  [i]    Confira no AMD Software se o "Smart Access Memory" está ativo (na BIOS: "Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
         }
@@ -777,7 +781,7 @@ function Invoke-Verificacao {
 
     Write-Host ''
     if ($problemas -eq 0) { Write-Log 'Nenhum problema importante encontrado.' 'OK' }
-    else { Write-Log "$problemas ponto(s) para corrigir. Os itens de hardware/BIOS costumam dar MAIS FPS que qualquer ajuste do Windows." 'AVISO' }
+    else { Write-Log "$problemas ponto(s) para corrigir. Os itens de hardware/BIOS costumam pesar mais no desempenho que os ajustes do Windows; confirme medindo com a opção [2]." 'AVISO' }
 }
 
 # ---------------------------------------------------------------------------
@@ -878,6 +882,7 @@ function Measure-Fps {
     }
 
     $soma = [System.Linq.Enumerable]::Sum($tempos)
+    $quadros = Get-EstatisticasQuadros $tempos
     $resultado = [pscustomobject]@{
         Jogo     = $exe
         Rotulo   = $rotulo
@@ -886,14 +891,26 @@ function Measure-Fps {
         Low1     = [math]::Round([KitFpsDados]::Low1($tempos), 1)
         Quadros  = $tempos.Count
         Segundos = [math]::Round($soma / 1000)
+        # Frametime (E5): tempo entre quadros, em ms, medido pelo PresentMon
+        FrametimeMedioMs  = $quadros.FrametimeMedioMs
+        FrametimeP99Ms    = $quadros.FrametimeP99Ms
+        DesvioFrametimeMs = $quadros.DesvioFrametimeMs
+        # Latência de entrada exige equipamento ou ferramenta própria: não é medida nem estimada
+        LatenciaEntradaMs = $null
     }
 
-    $novoHistorico = @($historico) + $resultado
-    ConvertTo-Json -InputObject $novoHistorico -Depth 3 | Set-Content -Path $Script:FpsFile -Encoding UTF8
+    # Gravação atômica: uma falha aqui não apaga as medições anteriores
+    try {
+        Write-ArquivoSeguro $Script:FpsFile (ConvertTo-Json -InputObject (@($historico) + $resultado) -Depth 3)
+    } catch {
+        Write-Log "Não foi possível gravar o histórico de FPS: $($_.Exception.Message)" 'ERRO'
+    }
 
     Write-Host ''
     Write-Log ("{0} [{1}]: FPS médio {2}  |  1% low {3}  ({4} s, {5} quadros)" -f `
         $exe, $rotulo, $resultado.FpsMedio, $resultado.Low1, $resultado.Segundos, $resultado.Quadros) 'OK'
+    Write-Log ("Frametime médio {0} ms  |  99% dos quadros em até {1} ms  |  variação (desvio) {2} ms  |  latência de entrada: indisponível" -f `
+        $resultado.FrametimeMedioMs, $resultado.FrametimeP99Ms, $resultado.DesvioFrametimeMs) 'OK'
     Show-Historico -Jogo $exe
 }
 
@@ -907,9 +924,12 @@ function Show-Historico([string]$Jogo) {
     foreach ($g in $grupos) {
         Write-Log "[FPS] $($g.Name)" 'TITULO'
         $base = $g.Group[0]
-        Write-Host ('  {0,-16} {1,-18} {2,10} {3,10}' -f 'Data', 'Medição', 'FPS médio', '1% low')
+        Write-Host ('  {0,-16} {1,-18} {2,10} {3,10} {4,12} {5,10}' -f 'Data', 'Medição', 'FPS médio', '1% low', 'Frametime', 'Variação')
         foreach ($m in $g.Group) {
-            $linha = '  {0,-16} {1,-18} {2,10} {3,10}' -f $m.Data, $m.Rotulo, $m.FpsMedio, $m.Low1
+            # Medições anteriores à E5 não têm frametime: aparecem como indisponíveis
+            $ft = if ($null -ne $m.FrametimeMedioMs) { '{0} ms' -f $m.FrametimeMedioMs } else { 'indisp.' }
+            $dv = if ($null -ne $m.DesvioFrametimeMs) { '{0} ms' -f $m.DesvioFrametimeMs } else { 'indisp.' }
+            $linha = '  {0,-16} {1,-18} {2,10} {3,10} {4,12} {5,10}' -f $m.Data, $m.Rotulo, $m.FpsMedio, $m.Low1, $ft, $dv
             if ($m -ne $base -and $base.FpsMedio -gt 0) {
                 $dMedia = ($m.FpsMedio - $base.FpsMedio) / $base.FpsMedio * 100
                 $dLow = ($m.Low1 - $base.Low1) / $base.Low1 * 100
@@ -923,6 +943,8 @@ function Show-Historico([string]$Jogo) {
     }
     Write-Host ''
     Write-Host '"1% low" = FPS médio dos 1% quadros mais lentos. Quanto mais perto do médio, menos travadinhas.' -ForegroundColor Gray
+    Write-Host '"Variação" = desvio do tempo entre quadros (ms). Menor = imagem mais constante.' -ForegroundColor Gray
+    Write-Host '"indisp." = a medição é de uma versão anterior do kit, sem esse dado. Latência de entrada não é medida.' -ForegroundColor Gray
 }
 
 # ---------------------------------------------------------------------------
@@ -934,7 +956,7 @@ function Set-PlanoEnergiaJogos {
     $notebook = Test-Notebook
 
     if ($notebook) {
-        if (-not (Confirm-Acao 'Notebook: ativar plano "Alto desempenho"? (mais FPS na tomada, gasta mais bateria)' $true)) { return }
+        if (-not (Confirm-Acao 'Notebook: ativar plano "Alto desempenho"? (evita que CPU e GPU reduzam a frequência na tomada; gasta mais bateria)' $true)) { return }
         $alvo = '8c5e7fda-e8bf-4a96-9a85-cf2dd4252f43'
     } else {
         # Desktop: "Desempenho Máximo" (Ultimate). Reaproveita se já existir, para não duplicar.
@@ -1959,7 +1981,7 @@ do {
     $sessao = Get-SessaoAtiva
     if ($sessao) { Write-Host " SESSÃO DE JOGO ATIVA: $($sessao.Jogo)" -ForegroundColor Green }
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
-    Write-Host '  Passo a passo: 1 -> 2 (antes) -> 3 -> 9 -> reiniciar -> 2 (depois)' -ForegroundColor Gray
+    Write-Host '  Passo a passo: 1 -> 2 e M (antes) -> 3 -> 9 -> reiniciar -> 2 e M (depois)' -ForegroundColor Gray
     Write-Host ''
     Write-Host '  [1] Verificação do PC gamer (o que está limitando o FPS)' -ForegroundColor Green
     Write-Host '  [2] Medir FPS de um jogo (contador ao vivo na tela)'
@@ -1971,6 +1993,7 @@ do {
     Write-Host '  [8] Avançado (modo MSI, timer, HAGS, MMCSS...)'
     $textoAuto = if (Get-TarefaAutomatica) { 'ativado' } else { 'desativado' }
     Write-Host "  [9] Modo automático da sessão de jogo ($textoAuto)"
+    Write-Host '  [M] Medir o sistema em repouso (RAM, CPU, GPU, boot: antes x depois)'
     Write-Host '  [R] Restaurar configurações originais' -ForegroundColor Yellow
     Write-Host '  [0] Sair'
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
@@ -1985,6 +2008,7 @@ do {
         '7' { Show-Historico }
         '8' { Show-MenuAvancado }
         '9' { Show-MenuAutomatico }
+        'M' { Invoke-MenuMedicao }
         'R' {
             # Tudo, por categoria, por item ou ver o diário de alterações
             $escolha = Select-FiltroRestauracao
