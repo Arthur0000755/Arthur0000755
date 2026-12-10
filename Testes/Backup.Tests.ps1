@@ -72,7 +72,9 @@ Describe 'Otimizar-Windows: backup e restauração do registro' -Tag 'Windows' {
         Save-Backup
         Invoke-Restaurar
         (Get-ItemProperty $chave).Texto | Should -Be 'original'
-        (Get-ItemProperty $chave).Maximo | Should -Be -1
+        # Compara pelo RegistryKey (REG_DWORD sempre volta como Int32): 0xFFFFFFFF = -1
+        (Get-Item $chave).GetValueKind('Maximo') | Should -Be 'DWord'
+        (Get-Item $chave).GetValue('Maximo') | Should -Be ([int]-1)
     }
 
     It 'mantém o PRIMEIRO valor original quando o mesmo item é alterado duas vezes' {
