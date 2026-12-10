@@ -1,0 +1,85 @@
+# Testes automáticos do kit AG Vexa.
+# Roda no Windows de verdade (Windows PowerShell 5.1), compila o programa AG Vexa
+# e disponibiliza o AGVexa.exe para download na página da execução.
+name: Qualidade
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts (Windows PowerShell 5.1)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Pester 5 e PSScriptAnalyzer
+        shell: powershell
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+
+      - name: Testes e análise estática
+        shell: powershell
+        run: .\Testes\Executar-Testes.ps1 -PastaResultados "$env:RUNNER_TEMP\resultados"
+
+      # Regras do projeto ainda não atendidas (corrigidas na etapa E1).
+      # Não bloqueia por enquanto; o resultado aparece no log e nos artefatos.
+      - name: Conformidade com as regras do projeto (informativo)
+        if: always()
+        continue-on-error: true
+        shell: powershell
+        run: .\Testes\Executar-Testes.ps1 -Conformidade -PastaResultados "$env:RUNNER_TEMP\resultados"
+
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-testes
+          path: ${{ runner.temp }}/resultados
+
+  programa:
+    name: Programa AG Vexa (.NET Framework 4.8)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar
+        shell: pwsh
+        run: dotnet build App/AGVexa/AGVexa.csproj -c Release -o App/saida
+
+      - name: Conferir o executável
+        shell: pwsh
+        run: |
+          $exe = Get-Item App/saida/AGVexa.exe
+          $versao = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe.FullName)
+          "AGVexa.exe: {0:N0} bytes, versão {1}" -f $exe.Length, $versao.FileVersion
+          # O programa precisa pedir administrador (manifesto embutido)
+          $bytes = [IO.File]::ReadAllText($exe.FullName, [Text.Encoding]::UTF8)
+          if ($bytes -notmatch 'requireAdministrator') { throw 'Manifesto requireAdministrator não encontrado no exe' }
+
+      - name: Guardar AGVexa.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: AGVexa
+          path: App/saida/AGVexa.exe
+
+  leads:
+    name: Busca de leads (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verificar sintaxe
+        run: python -m py_compile leads/*.py

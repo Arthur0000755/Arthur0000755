@@ -1,0 +1,30 @@
+﻿[
+    {
+        "Type": "DWord",
+        "Value": 20,
+        "Existed": true,
+        "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+        "Kind": "Registry",
+        "Name": "SystemResponsiveness"
+    },
+    {
+        "Type": null,
+        "Value": null,
+        "Existed": false,
+        "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+        "Kind": "Registry",
+        "Name": "StartupDelayInMSec"
+    },
+    {
+        "Kind": "Task",
+        "Path": "\\Microsoft\\Windows\\Maps\\",
+        "Name": "MapsUpdateTask",
+        "Value": "Enabled"
+    },
+    {
+        "Kind": "PowerPlan",
+        "Path": "ativo",
+        "Name": "plano",
+        "Value": "381b4222-f694-41f0-9685-ff5bb260df2e"
+    }
+]

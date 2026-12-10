@@ -1,0 +1,33 @@
+﻿[
+    {
+        "Type": "DWord",
+        "Value": 2,
+        "Existed": true,
+        "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+        "Kind": "Registry",
+        "Name": "HwSchMode"
+    },
+    {
+        "Kind": "RegKeyCriada",
+        "Path": "HKCU:\\Software\\Microsoft\\DirectX\\UserGpuPreferences",
+        "Name": ""
+    },
+    {
+        "Kind": "PowerPlan",
+        "Path": "ativo",
+        "Name": "plano",
+        "Value": "381b4222-f694-41f0-9685-ff5bb260df2e"
+    },
+    {
+        "Kind": "MMAgent",
+        "Path": "MMAgent",
+        "Name": "MemoryCompression",
+        "Value": true
+    },
+    {
+        "Kind": "PageFile",
+        "Path": "Win32_ComputerSystem",
+        "Name": "AutomaticManagedPagefile",
+        "Value": false
+    }
+]
