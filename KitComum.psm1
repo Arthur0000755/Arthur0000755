@@ -106,7 +106,8 @@ function Write-ArquivoSeguro([string]$Caminho, [string]$Texto) {
     $temporario = "$Caminho.tmp"
     [System.IO.File]::WriteAllText($temporario, $Texto, (New-Object System.Text.UTF8Encoding($true)))
     if (Test-Path -LiteralPath $Caminho) {
-        [System.IO.File]::Replace($temporario, $Caminho, $null)
+        # [NullString]::Value: o PowerShell converteria $null em "" (caminho inválido)
+        [System.IO.File]::Replace($temporario, $Caminho, [NullString]::Value)
     } else {
         [System.IO.File]::Move($temporario, $Caminho)
     }
