@@ -101,7 +101,7 @@ if (-not (Test-Path -LiteralPath $moduloComum)) {
 }
 Import-Module $moduloComum -Force -DisableNameChecking
 Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile `
-    -Simular:$Simular -NaoInterativo:$Script:NaoInterativo
+    -Simular:$Simular -NaoInterativo:$Script:NaoInterativo -Origem 'Otimizar-Windows'
 
 # ---------------------------------------------------------------------------
 # Listas configuráveis
@@ -613,7 +613,8 @@ function Invoke-Recomendado {
 # ---------------------------------------------------------------------------
 # Restauração
 # ---------------------------------------------------------------------------
-function Invoke-Restaurar {
+# Sem parâmetros restaura tudo; -Categoria ou -Grupo restauram só parte (menu [R])
+function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
     Write-Log '[Restaurar] Revertendo alterações' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) {
         Write-Log 'Nenhum backup encontrado. Nada para restaurar.' 'AVISO'
@@ -647,8 +648,8 @@ function Invoke-Restaurar {
             default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado'
-    if ($r.Completo) {
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado' -Categoria $Categoria -Grupo $Grupo
+    if ($r.Completo -and -not ($Categoria -or $Grupo)) {
         Write-Log "Configurações originais restauradas ($($r.Total) itens). Reinicie o computador." 'OK'
     }
 }
@@ -745,7 +746,9 @@ do {
         '10' { Invoke-ComPontoRestauracao { Invoke-RemoverBloatware } }
         '11' { Show-Inicializacao }
         'R'  {
-            if (Confirm-Acao 'Restaurar todas as configurações alteradas por este script?' $false) { Invoke-Restaurar }
+            # Tudo, por categoria, por item ou ver o diário de alterações
+            $escolha = Select-FiltroRestauracao
+            if ($null -ne $escolha) { Invoke-Restaurar @escolha }
         }
         '0'  { break }
         default { Write-Host 'Opção inválida.' -ForegroundColor Red }

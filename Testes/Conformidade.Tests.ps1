@@ -223,7 +223,7 @@ Describe 'Conformidade: backup antes de alterar (E2)' -Tag 'Conformidade' {
             $texto | Should -Match 'Invoke-RestauracaoBackup' -Because $s
             $texto | Should -Not -Match 'Move-BackupParaHistorico' -Because "$s arquivaria o backup mesmo com falha"
         }
-        @(Get-ChamadasComando 'KitComum.psm1' 'Move-BackupParaHistorico' | ForEach-Object { Get-FuncaoDoNo $_ }) |
+        @(Get-ChamadasComando 'KitComum.psm1' 'Move-BackupParaHistorico' | ForEach-Object { Get-FuncaoDoNo $_ } | Sort-Object -Unique) |
             Should -Be @('Invoke-RestauracaoBackup')
     }
 

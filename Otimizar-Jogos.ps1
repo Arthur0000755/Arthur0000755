@@ -93,7 +93,8 @@ if (-not (Test-Path -LiteralPath $moduloComum)) {
     exit 1
 }
 Import-Module $moduloComum -Force -DisableNameChecking
-Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular
+Initialize-KitComum -DataDir $Script:DataDir -BackupFile $Script:BackupFile -LogFile $Script:LogFile -Simular:$Simular `
+    -Origem 'Otimizar-Jogos'
 $Script:BackupOk = (Import-Backup) -or $Simular
 if (-not $Script:BackupOk) {
     # O KitComum bloqueia toda alteração enquanto o backup existente estiver ilegível
@@ -1882,7 +1883,8 @@ function Show-MenuAvancado {
 # ---------------------------------------------------------------------------
 # [R] Restaurar
 # ---------------------------------------------------------------------------
-function Invoke-Restaurar {
+# Sem parâmetros restaura tudo; -Categoria ou -Grupo restauram só parte (menu [R])
+function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
     Write-Log '[Restaurar] Revertendo as otimizações para jogos' 'TITULO'
     if (-not (Test-Path $Script:BackupFile)) { Write-Log 'Nenhum backup encontrado.' 'AVISO'; return }
     # Desfaz UMA entrada; qualquer problema lança erro e o item conta como falha
@@ -1910,11 +1912,17 @@ function Invoke-Restaurar {
             default { throw "tipo de item desconhecido: $($e.Kind)" }
         }
     }
-    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado'
+    $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado' -Categoria $Categoria -Grupo $Grupo
     if ($r.Completo) {
-        # Os ajustes experimentais voltaram ao original junto com o backup
-        Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
-        Write-Log "Restaurado ($($r.Total) itens). Reinicie o computador." 'OK'
+        if (-not ($Categoria -or $Grupo)) {
+            # Os ajustes experimentais voltaram ao original junto com o backup
+            Remove-Item $Script:ExperimentaisFile -Force -ErrorAction SilentlyContinue
+            Write-Log "Restaurado ($($r.Total) itens). Reinicie o computador." 'OK'
+        } elseif (-not @(Get-EntradasBackup | Where-Object { $_.Ajuste -eq 'JOG-AV-MMCSS' }).Count) {
+            # O perfil MMCSS experimental saiu do backup: deixa de constar como ativo
+            $mmcss = 'SystemResponsiveness', 'NetworkThrottlingIndex', 'GPU Priority', 'Priority', 'Scheduling Category', 'SFIO Priority'
+            Save-AjustesExperimentaisAtivos @(Get-AjustesExperimentaisAtivos | Where-Object { $mmcss -notcontains $_ })
+        }
     }
 }
 
@@ -1977,7 +1985,11 @@ do {
         '7' { Show-Historico }
         '8' { Show-MenuAvancado }
         '9' { Show-MenuAutomatico }
-        'R' { if (Confirm-Acao 'Restaurar as configurações alteradas por este script?' $false) { Invoke-Restaurar } }
+        'R' {
+            # Tudo, por categoria, por item ou ver o diário de alterações
+            $escolha = Select-FiltroRestauracao
+            if ($null -ne $escolha) { Invoke-Restaurar @escolha }
+        }
         '0' { break }
         default { Write-Host 'Opção inválida.' -ForegroundColor Red }
     }

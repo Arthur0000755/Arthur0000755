@@ -206,9 +206,21 @@ Como funciona:
 - **Prévia antes de aplicar:** antes de cada grupo, o script mostra cada valor *atual → novo* e se ele vai ser alterado, já está aplicado ou será pulado (build ou tipo diferente). A prévia também vai para o log. Depois pergunta se aplica.
 - **Só o que está no catálogo:** se um valor gravado pelo script não bater com o catálogo (caminho, nome, tipo ou valor), nada é gravado. Se o catálogo estiver faltando ou com erro, nenhum ajuste é aplicado.
 - **Experimental** só pelo [8] Avançado do Otimizar-Jogos, com pergunta de resposta padrão **Não**. Nunca entra no modo `-Recomendado`.
-- O ID de cada ajuste fica registrado no backup, para a restauração por item da próxima etapa.
+- O ID de cada ajuste fica registrado no backup, o que permite restaurar por item ou por categoria.
 
 A lista completa, com os valores, está em [`Docs/Catalogo-Ajustes.md`](Docs/Catalogo-Ajustes.md).
+
+## Diário de alterações e restauração por item
+
+- **Diário único:** `C:\ProgramData\OtimizadorWindows\diario-alteracoes.json` registra cada alteração dos dois otimizadores (data, script, ID do ajuste, item, valor **antes** e **depois**) e cada restauração (restaurado ou falhou, com o motivo). Pode ser visto pelo **[R] > [4]**.
+- **[R] Restaurar** agora oferece:
+  - **[1] Tudo**: como antes;
+  - **[2] Por categoria**: ex.: só *Efeitos visuais*, *Privacidade*, *Serviços*, *Tarefas agendadas*;
+  - **[3] Por item**: um ajuste do catálogo (ex.: `JOG-AV-HAGS`) ou um item que não está no catálogo;
+  - **[4] Ver o diário**.
+- Na restauração por item ou categoria, os itens restaurados saem do backup e vão para o histórico (`backup-restaurado-parcial-<data>.json`). O resto continua guardado. Se algum item falhar, **nada sai do backup**, como na restauração total.
+- **Backups de versões anteriores** são importados sem perda: cada valor de registro é ligado ao ajuste do catálogo pelo caminho e nome (o que não tem correspondência fica na categoria *Outros*), e antes da primeira regravação o arquivo original é copiado intacto para `backup.antes-e4.json` (ou `backup-jogos.antes-e4.json`).
+- O diário é histórico. Quem garante a restauração continua sendo o backup: se o diário não puder ser gravado, aparece um aviso, mas a alteração com backup confirmado segue normalmente.
 
 ## Segurança e como desfazer
 
@@ -251,6 +263,7 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `Backup.Tests.ps1` | Backup e restauração do registro com o módulo comum e o `[R] Restaurar` real de cada script, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos |
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |
 | `KitComum.Tests.ps1` (catálogo) | Validação do catálogo; `Set-Reg -Ajuste` só grava o que está no catálogo (caminho, nome, tipo e valor) e registra o ID no backup; build mínimo do catálogo; prévia com valor atual, novo e situação; o Não do técnico é respeitado; experimental recusado sem confirmação própria; catálogo inválido ou ausente bloqueia tudo |
+| `KitComum.Tests.ps1` (diário, E4) | Diário com data, script, ajuste, valor antes e depois; restauração por item e por categoria (só o escolhido volta, o resto fica no backup); falha numa restauração por item não tira nada do backup; backup de versão anterior importado, ligado ao catálogo, com cópia intacta e sem perda de entradas |
 | `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados) |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
