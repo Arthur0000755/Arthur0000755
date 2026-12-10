@@ -266,6 +266,44 @@ Também lista os 5 processos que mais usaram CPU e memória durante a medição.
 
 Para a comparação valer, reinicie, espere uns 5 minutos, feche os programas e meça nas mesmas condições antes e depois.
 
+## Hardware detectado
+
+Opção **[13]** no `Otimizar-Windows.ps1` e **[H]** no `Otimizar-Jogos.ps1`. Só lê o sistema; nada é alterado.
+
+| Item | Como é detectado |
+|---|---|
+| Windows 10 ou 11, edição, versão (ex.: 24H2) e build | Registro `CurrentVersion`. O Windows 11 é reconhecido pelo build (22000+), porque o nome do produto no registro ainda diz "Windows 10" |
+| Processador, núcleos e threads | `Win32_Processor` |
+| CPU híbrida (núcleos P e E) | Classe de eficiência de cada núcleo informada pelo Windows (`GetLogicalProcessorInformationEx`) |
+| RAM: total, pentes, tipo e velocidade | `Win32_PhysicalMemory` |
+| Placas de vídeo: tipo (integrada, dedicada ou sem driver), VRAM e versão/data do driver | `Win32_VideoController` e registro do driver (a VRAM do WMI não passa de 4 GB). Em NVIDIA, mostra também a versão do site (ex.: 560.94) |
+| Disco do Windows: modelo, SSD ou HD, barramento | `Get-PhysicalDisk` |
+| Placa-mãe e BIOS | `Win32_BaseBoard` e `Win32_BIOS` |
+| Notebook ou desktop, tomada ou bateria | Bateria e tipo de gabinete |
+| HAGS e MPO | Registro (`HwSchMode` e `OverlayTestMode`). Só informa: o MPO nunca é alterado pelo kit |
+
+O que não puder ser detectado aparece como **indisponível**, com o motivo.
+
+**Recomendações pelo hardware:** a tela mostra só o que se aplica àquele PC. Por exemplo, um PC de 8 GB e um de 32 GB recebem orientações diferentes. Os casos tratados são:
+
+- Windows 10 (sem suporte gratuito desde 14/10/2025);
+- CPU híbrida, que no Windows 10 recebe aviso do Thread Director do Windows 11. O kit nunca força afinidade;
+- placa dedicada com menos de 4 GB de VRAM;
+- 8 GB de RAM ou menos;
+- um só pente de memória;
+- Windows em HD mecânico;
+- notebook, ou notebook na bateria;
+- placa sem driver;
+- MPO desativado manualmente.
+
+Nenhuma delas aplica alteração ou promete ganho de FPS.
+
+**Onde o hardware é usado:**
+
+- **[1] Verificação do PC gamer:** mostra os pontos de Windows 10, CPU híbrida, pouca VRAM e MPO.
+- **Power Throttling no [8] Avançado:** numa CPU híbrida, avisa que desligá-lo pode tirar tarefas de segundo plano dos núcleos E.
+- **Medição do sistema:** cada medição guarda o processador, a RAM e as placas com a versão do driver. A comparação avisa se algum deles mudou entre o antes e o depois, porque um driver novo também muda os números.
+
 ## Diário de alterações e restauração por item
 
 - **Diário único:** `C:\ProgramData\OtimizadorWindows\diario-alteracoes.json` registra cada alteração dos dois otimizadores (data, script, ID do ajuste, item, valor **antes** e **depois**) e cada restauração (restaurado ou falhou, com o motivo). Pode ser visto pelo **[R] > [4]**.
@@ -320,8 +358,9 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |
 | `KitComum.Tests.ps1` (catálogo) | Validação do catálogo; `Set-Reg -Ajuste` só grava o que está no catálogo (caminho, nome, tipo e valor) e registra o ID no backup; build mínimo do catálogo; prévia com valor atual, novo e situação; o Não do técnico é respeitado; experimental recusado sem confirmação própria; catálogo inválido ou ausente bloqueia tudo |
 | `KitComum.Tests.ps1` (diário, E4) | Diário com data, script, ajuste, valor antes e depois; restauração por item e por categoria (só o escolhido volta, o resto fica no backup); falha numa restauração por item não tira nada do backup; backup de versão anterior importado, ligado ao catálogo, com cópia intacta e sem perda de entradas |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados); nenhuma mensagem promete ganho de FPS (percentual ou "mais FPS"); a latência de entrada nunca recebe número; o histórico de FPS é gravado de forma atômica; a medição do sistema está nos dois menus e toda métrica passa pelo `Get-Metrica` |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados); nenhuma mensagem promete ganho de FPS (percentual ou "mais FPS"); a latência de entrada nunca recebe número; o histórico de FPS é gravado de forma atômica; a medição do sistema está nos dois menus e toda métrica passa pelo `Get-Metrica`; a detecção de hardware só lê o sistema; o MPO nunca é alterado nem está no catálogo; nenhum script força afinidade de CPU; o hardware detectado está nos dois menus |
 | `Medicao.Tests.ps1` (E5) | Medição antes e depois: cada métrica é medida ou fica indisponível com o motivo (nunca zero ou estimada); medição real no Windows do CI; GPU, nvidia-smi e evento de boot ausentes viram indisponível; evento de um boot anterior é recusado; comparação só do que foi medido nos dois lados, variação abaixo de 5% não conta como ganho, avisos de build e de medição logo depois de ligar; relatório gravado; histórico acrescentado sem perda e preservado quando ilegível; frametime médio, 99% e variação |
+| `Hardware.Tests.ps1` (E6) | Detecção de hardware: núcleos P/E pela classe de eficiência, VRAM do registro (QWORD, DWORD e binário, acima de 4 GB), tipo da placa pelo nome, versão do driver NVIDIA, MPO só lido; detecção real no Windows do CI (Windows, núcleos e threads iguais ao `Win32_Processor`, RAM, HAGS, MPO); fonte com erro vira indisponível; recomendações conforme o hardware (Windows 10, CPU híbrida, VRAM só em placa dedicada, 8 GB x 32 GB, notebook, HD, MPO) sem promessa de FPS; aviso na comparação quando o driver ou a RAM mudaram |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):

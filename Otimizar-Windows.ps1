@@ -16,6 +16,7 @@
       - Otimização de disco conforme o tipo (HD mecânico ou SSD)
       - Remoção de aplicativos pré-instalados (bloatware)
       - Medição do sistema antes e depois, com relatório comparativo
+      - Detecção de hardware (Windows, CPU P/E, RAM, VRAM, driver, disco, MPO)
 
     Segurança:
       - Cria um Ponto de Restauração do Sistema antes de alterar qualquer coisa.
@@ -686,6 +687,7 @@ function Show-Menu {
     Write-Host '  [10] Remover aplicativos pré-instalados (bloatware)'
     Write-Host '  [11] Ver programas que iniciam com o Windows'
     Write-Host '  [12] Medir o sistema (antes x depois: RAM, CPU, GPU, boot)'
+    Write-Host '  [13] Ver o hardware detectado (com recomendações)'
     Write-Host '  [R]  Restaurar configurações originais' -ForegroundColor Yellow
     Write-Host '  [0]  Sair'
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
@@ -748,6 +750,7 @@ do {
         '10' { Invoke-ComPontoRestauracao { Invoke-RemoverBloatware } }
         '11' { Show-Inicializacao }
         '12' { Invoke-MenuMedicao }
+        '13' { Show-PerfilHardware (Get-PerfilHardware) }
         'R'  {
             # Tudo, por categoria, por item ou ver o diário de alterações
             $escolha = Select-FiltroRestauracao

@@ -31,6 +31,9 @@
     [M] Medir o sistema em repouso (RAM, CPU, GPU, processos, boot, temperatura
         e frequência), antes e depois, com relatório. O que não puder ser medido
         aparece como "indisponível".
+    [H] Hardware detectado: Windows (edição, versão e build), CPU (núcleos P/E),
+        RAM, placas de vídeo (VRAM e driver), disco, placa-mãe, notebook ou
+        desktop, HAGS e MPO, com recomendações. Só lê; nada é alterado.
     [R] Restaurar: desfaz tudo o que este script alterou.
 
     O backup fica em %ProgramData%\OtimizadorWindows\backup-jogos.json.
@@ -636,7 +639,7 @@ function Invoke-Verificacao {
         if ($g.Name -match 'Basic Display|Básico') {
             & $ruim 'Placa de vídeo SEM driver (Adaptador de Vídeo Básico)' "Instale o driver: $fabricante"; $problemas++
         } elseif ($null -ne $idade -and $idade -gt 180) {
-            & $ruim "$($g.Name): driver de $($g.DriverDate.ToString('dd/MM/yyyy')) ($idade dias)" "Atualize o driver ($fabricante). Costuma dar ganho real de FPS em jogos novos."; $problemas++
+            & $ruim "$($g.Name): driver de $($g.DriverDate.ToString('dd/MM/yyyy')) ($idade dias)" "Atualize o driver ($fabricante). Drivers novos trazem correções e otimizações para jogos recentes."; $problemas++
         } else {
             & $ok "$($g.Name): driver atualizado"
         }
@@ -685,7 +688,7 @@ function Invoke-Verificacao {
             } | Measure-Object -Maximum).Maximum
 
         if (-not $notebook -and $vendida -and $vendida -gt $configurada + 100) {
-            & $ruim "Memória $tipo vendida para $vendida MHz rodando a $configurada MHz" 'Ative o XMP (Intel) / EXPO ou DOCP (AMD) na BIOS. Em processadores Ryzen o ganho costuma ser grande.'; $problemas++
+            & $ruim "Memória $tipo vendida para $vendida MHz rodando a $configurada MHz" 'Ative o XMP (Intel) / EXPO ou DOCP (AMD) na BIOS. Processadores Ryzen são os mais sensíveis à velocidade da memória; meça com a opção [2].'; $problemas++
         } elseif (-not $notebook -and (($tipo -eq 'DDR4' -and $configurada -le 2666) -or ($tipo -eq 'DDR5' -and $configurada -le 4800))) {
             & $ruim "Memória $tipo a $configurada MHz (velocidade padrão)" 'Se o pente for de gamer (3200+ DDR4 / 6000 DDR5), ative o XMP/EXPO na BIOS.'; $problemas++
         } else {
@@ -693,7 +696,7 @@ function Invoke-Verificacao {
         }
 
         if ($pentes.Count -eq 1) {
-            & $ruim 'Só 1 pente de memória (single channel)' 'Com 2 pentes iguais (dual channel) a placa de vídeo integrada e muitos jogos ganham muito FPS.'; $problemas++
+            & $ruim 'Só 1 pente de memória (single channel)' 'Com 2 pentes iguais (dual channel) a largura de banda da memória dobra; a placa de vídeo integrada e muitos jogos dependem dela.'; $problemas++
         } else {
             & $ok "$($pentes.Count) pentes de memória"
         }
@@ -775,6 +778,17 @@ function Invoke-Verificacao {
         $problemas++
     } elseif ($pastasJogos.Count -gt 0) {
         & $ok "Pastas de jogos em SSD ($($pastasJogos.Count) encontrada(s))"
+    }
+
+    # Pontos que dependem do hardware detectado (E6): Windows 10, CPU híbrida, pouca VRAM e MPO
+    $perfil = $null
+    try { $perfil = Get-PerfilHardware } catch { Write-Log "Detecção de hardware indisponível: $($_.Exception.Message)" 'AVISO' }
+    if ($perfil) {
+        foreach ($rec in @(Get-RecomendacoesHardware $perfil | Where-Object { $_.Id -in 'Windows10', 'CpuHibrida', 'PoucaVram', 'MpoDesativado' })) {
+            if ($rec.Nivel -eq 'aviso') { & $ruim $rec.Texto ''; $problemas++ }
+            else { Write-Host "  [i]    $($rec.Texto)" -ForegroundColor Cyan }
+        }
+        Write-Host '  [i]    Hardware completo detectado: opção [H].' -ForegroundColor Cyan
     }
 
     Write-Host '  [i]    Temperatura: o [4] Modo Sessão de Jogo mostra no fim se a CPU/GPU esquentou e perdeu velocidade jogando.' -ForegroundColor Cyan
@@ -1710,6 +1724,13 @@ function Set-SemPowerThrottling {
     Write-Host 'O Power Throttling reduz a velocidade de programas que o Windows considera em segundo plano.'
     Write-Host 'Às vezes ele erra e segura o Discord, o OBS ou o próprio jogo. O Modo Sessão já desliga isso só para o jogo.'
     if (Test-Notebook) { Write-Host 'Notebook: desligar para o sistema todo gasta mais bateria.' -ForegroundColor Yellow }
+    # CPU híbrida (E6): o Windows usa o Power Throttling para mandar o segundo plano para os núcleos E
+    $nucleos = $null
+    try { $nucleos = Get-InfoNucleos } catch { Write-Verbose 'núcleos P/E indisponíveis' }
+    if ($nucleos -and $nucleos.Hibrida) {
+        Write-Host ('CPU híbrida ({0} P + {1} E): o Windows usa o Power Throttling para mandar tarefas de segundo plano aos núcleos E.' -f $nucleos.NucleosP, $nucleos.NucleosE) -ForegroundColor Yellow
+        Write-Host 'Desligar para o sistema todo pode deixar mais tarefas nos núcleos P, junto com o jogo. Não recomendado.' -ForegroundColor Yellow
+    }
     $chave = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
     if ((Get-Reg $chave 'PowerThrottlingOff') -eq 1) { Write-Log '  - Já está desligado.'; return }
     [void](Show-PreviaAjustes 'JOG-AV-POWER-THROTTLING')
@@ -1994,6 +2015,7 @@ do {
     $textoAuto = if (Get-TarefaAutomatica) { 'ativado' } else { 'desativado' }
     Write-Host "  [9] Modo automático da sessão de jogo ($textoAuto)"
     Write-Host '  [M] Medir o sistema em repouso (RAM, CPU, GPU, boot: antes x depois)'
+    Write-Host '  [H] Ver o hardware detectado (VRAM, driver, CPU híbrida, MPO...)'
     Write-Host '  [R] Restaurar configurações originais' -ForegroundColor Yellow
     Write-Host '  [0] Sair'
     Write-Host '-----------------------------------------------------------------' -ForegroundColor Cyan
@@ -2009,6 +2031,7 @@ do {
         '8' { Show-MenuAvancado }
         '9' { Show-MenuAutomatico }
         'M' { Invoke-MenuMedicao }
+        'H' { Show-PerfilHardware (Get-PerfilHardware) }
         'R' {
             # Tudo, por categoria, por item ou ver o diário de alterações
             $escolha = Select-FiltroRestauracao

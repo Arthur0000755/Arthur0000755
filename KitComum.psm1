@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
     Módulo comum do kit AG Vexa: log, confirmação, leitura de JSON, backup, registro
-    e medição antes e depois (E5).
+    medição antes e depois (E5) e detecção de hardware (E6).
     Usado pelo Otimizar-Windows.ps1 e pelo Otimizar-Jogos.ps1 (fica na mesma pasta).
 
     Regras que valem para toda alteração feita por aqui:
@@ -949,6 +949,10 @@ function Get-MedicaoSistema {
                 ForEach-Object { [pscustomobject]@{ Nome = $_.ProcessName; MemoriaMB = [math]::Round($_.PrivateMemorySize64 / 1MB) } })
     }
 
+    # Hardware e drivers no momento da medição (E6): a comparação avisa se mudaram
+    $hardware = $null
+    try { $hardware = Get-ResumoHardware (Get-PerfilHardware) } catch { Write-Verbose "resumo do hardware indisponível: $($_.Exception.Message)" }
+
     $metricas = @(
         Get-Metrica 'RamEmUso' 'RAM em uso' 'MB' 'menor' 'Win32_OperatingSystem' {
             if (-not $so) { throw 'Win32_OperatingSystem indisponível' }
@@ -985,6 +989,7 @@ function Get-MedicaoSistema {
         Build           = if ($so) { [int]$so.BuildNumber } else { $null }
         MinutosLigado   = if ($so) { [math]::Round(((Get-Date) - $so.LastBootUpTime).TotalMinutes) } else { $null }
         Segundos        = $Segundos
+        Hardware        = $hardware
         Metricas        = $metricas
         MaioresConsumos = $maiores
     }
@@ -1049,6 +1054,14 @@ function Compare-MedicoesSistema($Antes, $Depois) {
         }
     }
     if ($Antes.Segundos -ne $Depois.Segundos) { $avisos += 'As duas medições tiveram durações diferentes.' }
+    # Medições anteriores à E6 não têm o resumo do hardware: nesse caso não há como comparar
+    $ha = $Antes.Hardware; $hd = $Depois.Hardware
+    if ($ha -and $hd) {
+        if ($ha.Cpu -and $hd.Cpu -and $ha.Cpu -ne $hd.Cpu) { $avisos += "O processador mudou ($($ha.Cpu) -> $($hd.Cpu))." }
+        if ($ha.RamGB -and $hd.RamGB -and $ha.RamGB -ne $hd.RamGB) { $avisos += "A quantidade de RAM mudou ($($ha.RamGB) GB -> $($hd.RamGB) GB)." }
+        $pa = @($ha.Placas) -join '; '; $pd = @($hd.Placas) -join '; '
+        if ($pa -and $pd -and $pa -ne $pd) { $avisos += "A placa de vídeo ou o driver mudou ($pa -> $pd): driver novo também muda os números." }
+    }
     [pscustomobject]@{ Antes = $Antes; Depois = $Depois; Linhas = @($linhas); Avisos = @($avisos) }
 }
 
@@ -1173,6 +1186,310 @@ function Invoke-MenuMedicao {
     } while ($o -ne '0')
 }
 
+# ---------------------------------------------------------------------------
+# Detecção de hardware (E6)
+# ---------------------------------------------------------------------------
+# Só LÊ o sistema: nenhuma função desta seção altera registro, serviço ou arquivo do Windows.
+# O que não puder ser detectado fica $null e o motivo vai para a lista "Indisponivel".
+
+# Núcleos por classe de eficiência (kernel32, GetLogicalProcessorInformationEx). Numa CPU
+# híbrida (Intel 12ª geração em diante) os núcleos P têm classe maior que os núcleos E.
+$Script:CodigoCpu = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class KitCpuInfo {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetLogicalProcessorInformationEx(int relacao, IntPtr buffer, ref uint tamanho);
+
+    // Uma entrada por núcleo físico, com a classe de eficiência dele (vazio se não der para ler)
+    public static byte[] ClassesEficiencia() {
+        uint tamanho = 0;
+        GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref tamanho);
+        if (tamanho == 0) return new byte[0];
+        IntPtr buffer = Marshal.AllocHGlobal((int)tamanho);
+        try {
+            if (!GetLogicalProcessorInformationEx(0, buffer, ref tamanho)) return new byte[0];
+            List<byte> classes = new List<byte>();
+            long deslocamento = 0;
+            while (deslocamento < tamanho) {
+                IntPtr item = new IntPtr(buffer.ToInt64() + deslocamento);
+                int relacao = Marshal.ReadInt32(item, 0);
+                int tamanhoItem = Marshal.ReadInt32(item, 4);
+                if (tamanhoItem <= 0) break;
+                // PROCESSOR_RELATIONSHIP: Flags (byte 8) e EfficiencyClass (byte 9)
+                if (relacao == 0) classes.Add(Marshal.ReadByte(item, 9));
+                deslocamento += tamanhoItem;
+            }
+            return classes.ToArray();
+        } finally {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+}
+'@
+
+# Converte as classes de eficiência em núcleos P/E. Sem classes diferentes, a CPU não é híbrida.
+function ConvertTo-InfoNucleos([int[]]$Classes) {
+    if (-not $Classes -or $Classes.Count -eq 0) { throw 'o Windows não informou os núcleos' }
+    $maior = ($Classes | Measure-Object -Maximum).Maximum
+    $p = @($Classes | Where-Object { $_ -eq $maior }).Count
+    $hibrida = @($Classes | Sort-Object -Unique).Count -gt 1
+    [pscustomobject]@{ Nucleos = $Classes.Count; Hibrida = $hibrida
+        NucleosP = if ($hibrida) { $p } else { $null }; NucleosE = if ($hibrida) { $Classes.Count - $p } else { $null } }
+}
+
+function Get-InfoNucleos {
+    if (-not ('KitCpuInfo' -as [type])) { Add-Type -TypeDefinition $Script:CodigoCpu -ErrorAction Stop }
+    ConvertTo-InfoNucleos ([int[]][KitCpuInfo]::ClassesEficiencia())
+}
+
+# Memória da placa de vídeo pelo registro do driver. O AdapterRAM do WMI não passa de 4 GB.
+function ConvertTo-MegabytesMemoria($Valor) {
+    if ($null -eq $Valor) { return $null }
+    if ($Valor -is [byte[]]) {
+        if ($Valor.Length -ge 8) { $Valor = [BitConverter]::ToUInt64($Valor, 0) }
+        elseif ($Valor.Length -ge 4) { $Valor = [BitConverter]::ToUInt32($Valor, 0) }
+        else { return $null }
+    }
+    $bytes = [double]$Valor
+    if ($bytes -le 0) { return $null }
+    [math]::Round($bytes / 1MB)
+}
+
+function Get-VramMB([string]$NomePlaca) {
+    $classe = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+    foreach ($chave in @(Get-ChildItem -LiteralPath $classe -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) {
+        $p = Get-ItemProperty -LiteralPath $chave.PSPath -ErrorAction SilentlyContinue
+        if (-not $p -or $p.DriverDesc -ne $NomePlaca) { continue }
+        foreach ($nome in 'HardwareInformation.qwMemorySize', 'HardwareInformation.MemorySize') {
+            $mb = ConvertTo-MegabytesMemoria $p.$nome
+            if ($mb) { return $mb }
+        }
+    }
+    throw 'o driver não informa a memória da placa'
+}
+
+# 'integrada', 'dedicada' ou 'sem driver', pelo nome que o driver informa
+function Get-TipoPlacaVideo([string]$Nome) {
+    if ($Nome -match 'Basic Display|Básico|Microsoft Basic Render') { return 'sem driver' }
+    if ($Nome -match 'Intel' -and $Nome -notmatch '\bArc\b.*\b[AB]\d{3}') { return 'integrada' }
+    if ($Nome -match 'Radeon\(TM\)\s*(\d+M\s*)?Graphics|Radeon\s*(Vega\s*\d*\s*)?Graphics$|Radeon\s*\d{3}M\b') { return 'integrada' }
+    'dedicada'
+}
+
+# Driver NVIDIA: 32.0.15.6094 -> 560.94 (a versão que aparece no site e no app da NVIDIA)
+function Get-VersaoDriverNvidia([string]$Versao) {
+    $partes = $Versao -split '\.'
+    if ($partes.Count -ne 4) { return $null }
+    $digitos = $partes[2] + $partes[3].PadLeft(4, '0')
+    if ($digitos.Length -lt 5) { return $null }
+    $final = $digitos.Substring($digitos.Length - 5)
+    '{0}.{1}' -f [int]$final.Substring(0, 3), $final.Substring(3)
+}
+
+# Windows 10 ou 11 (o ProductName do Windows 11 ainda diz "Windows 10"), edição e versão (ex.: 24H2)
+function Get-InfoWindows {
+    $cv = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $build = [int]$cv.CurrentBuild
+    $nome = if ($cv.InstallationType -eq 'Server' -or $cv.ProductName -match 'Server') { $cv.ProductName }
+        elseif ($build -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+    $edicao = switch ($cv.EditionID) {
+        'Core' { 'Home' } 'CoreSingleLanguage' { 'Home Single Language' } 'Professional' { 'Pro' }
+        'ProfessionalWorkstation' { 'Pro for Workstations' } default { $cv.EditionID }
+    }
+    [pscustomobject]@{
+        Nome   = $nome
+        Edicao = $edicao
+        Versao = if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId }
+        Build  = $build
+        BuildCompleto = if ($null -ne $cv.UBR) { '{0}.{1}' -f $build, $cv.UBR } else { "$build" }
+    }
+}
+
+function Get-DiscoSistema {
+    $numero = (Get-Partition -DriveLetter $env:SystemDrive.Substring(0, 1) -ErrorAction Stop | Get-Disk -ErrorAction Stop).Number
+    $fisico = Get-PhysicalDisk -ErrorAction Stop | Where-Object { [string]$_.DeviceId -eq [string]$numero } | Select-Object -First 1
+    if (-not $fisico) { throw 'disco físico do Windows não encontrado' }
+    $tipo = if ($fisico.MediaType -eq 'HDD') { 'HD mecânico' }
+        elseif ($fisico.MediaType -eq 'SSD' -or $fisico.BusType -eq 'NVMe') { 'SSD' }
+        elseif ($fisico.SpindleSpeed -gt 0 -and $fisico.SpindleSpeed -lt [uint32]::MaxValue) { 'HD mecânico' }
+        else { $null }
+    [pscustomobject]@{ Modelo = "$($fisico.FriendlyName)".Trim(); Tipo = $tipo; Barramento = "$($fisico.BusType)" }
+}
+
+# MPO (Multiplane Overlay): só informa. O kit não liga nem desliga (depende da placa e do driver).
+function Get-EstadoMpo {
+    $valor = Get-ValorRegistroBruto 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm' 'OverlayTestMode'
+    if ($valor -eq 5) { return 'desativado manualmente (OverlayTestMode = 5)' }
+    'padrão do Windows (usado quando o driver suporta)'
+}
+
+function Get-EstadoHags {
+    switch (Get-ValorRegistroBruto 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode') {
+        2 { 'ligado' } 1 { 'desligado' } default { 'padrão do driver' }
+    }
+}
+
+function Get-PerfilHardware {
+    $indisponivel = New-Object System.Collections.Generic.List[string]
+    $ler = {
+        param([string]$Campo, [scriptblock]$Bloco)
+        try { & $Bloco } catch { $indisponivel.Add("$($Campo): $($_.Exception.Message)"); $null }
+    }
+
+    $windows = & $ler 'Windows' { Get-InfoWindows }
+    $cpus = @(& $ler 'Processador' { @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop) } | Where-Object { $null -ne $_ })
+    $nucleos = & $ler 'Núcleos P/E' { Get-InfoNucleos }
+    $pentes = @(& $ler 'Memória RAM' { @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop) } | Where-Object { $null -ne $_ })
+    $placas = @(& $ler 'Placa de vídeo' { @(Get-CimInstance -ClassName Win32_VideoController -ErrorAction Stop | Where-Object { $_.PNPDeviceID -like 'PCI\*' }) } |
+            Where-Object { $null -ne $_ })
+    $disco = & $ler 'Disco do Windows' { Get-DiscoSistema }
+    $placaMae = & $ler 'Placa-mãe' { Get-CimInstance -ClassName Win32_BaseBoard -ErrorAction Stop | Select-Object -First 1 }
+    $bios = & $ler 'BIOS' { Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop | Select-Object -First 1 }
+    $bateria = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+    $gabinete = Get-CimInstance -ClassName Win32_SystemEnclosure -ErrorAction SilentlyContinue | Select-Object -First 1
+    $notebook = [bool]$bateria -or [bool](@($gabinete.ChassisTypes) | Where-Object { $_ -in 8, 9, 10, 14, 30, 31, 32 })
+
+    $listaPlacas = foreach ($g in $placas) {
+        $vram = & $ler "VRAM de $($g.Name)" { Get-VramMB $g.Name }
+        $nvidia = if ($g.Name -match 'NVIDIA') { Get-VersaoDriverNvidia $g.DriverVersion } else { $null }
+        [pscustomobject]@{
+            Nome          = "$($g.Name)".Trim()
+            Tipo          = Get-TipoPlacaVideo $g.Name
+            VramMB        = $vram
+            DriverVersao  = $g.DriverVersion
+            DriverNvidia  = $nvidia
+            DriverData    = if ($g.DriverDate) { $g.DriverDate.ToString('yyyy-MM-dd') } else { $null }
+        }
+    }
+    if ($placas.Count -eq 0 -and -not ($indisponivel | Where-Object { $_ -like 'Placa de vídeo*' })) {
+        $indisponivel.Add('Placa de vídeo: nenhuma placa PCI encontrada (máquina virtual ou acesso remoto)')
+    }
+
+    $ram = $null
+    if ($pentes.Count -gt 0) {
+        $tipoRam = switch ([int]$pentes[0].SMBIOSMemoryType) { 24 { 'DDR3' } 26 { 'DDR4' } 34 { 'DDR5' } default { $null } }
+        $velocidade = ($pentes | Measure-Object ConfiguredClockSpeed -Minimum).Minimum
+        $ram = [pscustomobject]@{
+            TotalGB = [int][math]::Round(($pentes | Measure-Object Capacity -Sum).Sum / 1GB)
+            Pentes = $pentes.Count; Tipo = $tipoRam
+            VelocidadeMHz = if ($velocidade) { [int]$velocidade } else { $null }
+        }
+    }
+
+    [pscustomobject]@{
+        Data     = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        Windows  = $windows
+        Cpu      = if ($cpus.Count -gt 0) {
+            [pscustomobject]@{
+                Nome     = "$($cpus[0].Name)".Trim()
+                Nucleos  = if ($nucleos) { $nucleos.Nucleos } else { [int]($cpus | Measure-Object NumberOfCores -Sum).Sum }
+                Threads  = [int]($cpus | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+                Hibrida  = if ($nucleos) { $nucleos.Hibrida } else { $null }
+                NucleosP = if ($nucleos) { $nucleos.NucleosP } else { $null }
+                NucleosE = if ($nucleos) { $nucleos.NucleosE } else { $null }
+            }
+        } else { $null }
+        Ram      = $ram
+        Placas   = @($listaPlacas)
+        Disco    = $disco
+        PlacaMae = if ($placaMae) { ('{0} {1}' -f $placaMae.Manufacturer, $placaMae.Product).Trim() } else { $null }
+        Bios     = if ($bios) { ('{0} ({1})' -f $bios.SMBIOSBIOSVersion, $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('yyyy-MM-dd') } else { 'data indisponível' })).Trim() } else { $null }
+        TipoPc   = if ($notebook) { 'Notebook' } else { 'Desktop' }
+        NaBateria = if ($bateria) { @(1, 4, 5) -contains [int]$bateria.BatteryStatus } else { $false }
+        Hags     = & $ler 'HAGS' { Get-EstadoHags }
+        Mpo      = & $ler 'MPO' { Get-EstadoMpo }
+        Indisponivel = @($indisponivel)
+    }
+}
+
+# Resumo guardado junto com cada medição (E5): para avisar se o hardware ou o driver mudou
+function Get-ResumoHardware($Perfil) {
+    if (-not $Perfil) { return $null }
+    [pscustomobject]@{
+        Cpu    = if ($Perfil.Cpu) { $Perfil.Cpu.Nome } else { $null }
+        RamGB  = if ($Perfil.Ram) { $Perfil.Ram.TotalGB } else { $null }
+        Placas = @($Perfil.Placas | ForEach-Object { '{0} (driver {1})' -f $_.Nome, $_.DriverVersao })
+    }
+}
+
+# Recomendações que dependem do hardware. Só informam: nada aqui é aplicado.
+function Get-RecomendacoesHardware($Perfil) {
+    $lista = New-Object System.Collections.Generic.List[object]
+    $add = { param($Id, $Nivel, $Texto) $lista.Add([pscustomobject]@{ Id = $Id; Nivel = $Nivel; Texto = $Texto }) }
+    $w = $Perfil.Windows
+    if ($w -and $w.Nome -eq 'Windows 10') {
+        & $add 'Windows10' 'aviso' 'Windows 10: o suporte gratuito terminou em 14/10/2025 (atualizações de segurança só com o programa ESU). Avalie migrar para o Windows 11 se o PC for compatível.'
+    }
+    if ($Perfil.Cpu -and $Perfil.Cpu.Hibrida) {
+        $texto = 'CPU híbrida ({0} núcleos P + {1} núcleos E).' -f $Perfil.Cpu.NucleosP, $Perfil.Cpu.NucleosE
+        if ($w -and $w.Nome -eq 'Windows 10') {
+            & $add 'CpuHibrida' 'aviso' "$texto O Windows 11 distribui melhor as tarefas entre os dois tipos de núcleo (Thread Director). Não force afinidade: o kit não faz isso."
+        } else {
+            & $add 'CpuHibrida' 'info' "$texto O Windows já distribui as tarefas entre os núcleos; o kit não força afinidade. Desligar o Power Throttling pode atrapalhar essa distribuição."
+        }
+    }
+    foreach ($g in @($Perfil.Placas)) {
+        if ($g.Tipo -eq 'sem driver') { & $add 'PlacaSemDriver' 'aviso' "$($g.Nome): placa sem driver. Instale o driver do fabricante antes de qualquer outra coisa." }
+        if ($g.Tipo -eq 'dedicada' -and $g.VramMB -and $g.VramMB -lt 4096) {
+            & $add 'PoucaVram' 'aviso' ('{0}: {1:N0} MB de memória de vídeo. Jogos atuais podem travar com texturas no alto: use texturas no médio ou baixo.' -f $g.Nome, $g.VramMB)
+        }
+    }
+    if ($Perfil.Ram -and $Perfil.Ram.TotalGB -le 8) {
+        & $add 'PoucaRam' 'aviso' "$($Perfil.Ram.TotalGB) GB de RAM: pouco para jogos e navegador ao mesmo tempo. O kit não usa limpadores de RAM; a solução real é mais memória."
+    }
+    if ($Perfil.Ram -and $Perfil.Ram.Pentes -eq 1) {
+        & $add 'SingleChannel' 'info' 'Um só pente de memória (single channel): dois pentes iguais dobram a largura de banda da memória, que a placa de vídeo integrada também usa.'
+    }
+    if ($Perfil.Disco -and $Perfil.Disco.Tipo -eq 'HD mecânico') {
+        & $add 'DiscoHd' 'aviso' 'Windows em HD mecânico: trocar por SSD é a mudança que mais deixa o PC rápido.'
+    }
+    if ($Perfil.TipoPc -eq 'Notebook') {
+        & $add 'Notebook' 'info' 'Notebook: o kit não ativa o plano Desempenho Máximo (Ultimate) e pergunta antes do plano Alto desempenho.'
+        if ($Perfil.NaBateria) { & $add 'NaBateria' 'aviso' 'Notebook na bateria agora: as medições ficam menores que na tomada.' }
+    }
+    if ($Perfil.Mpo -like 'desativado*') {
+        & $add 'MpoDesativado' 'info' 'MPO desativado manualmente (OverlayTestMode = 5). Isso costuma ser feito para corrigir tela piscando com alguns drivers. O kit não altera; se o problema não existe mais, consulte o fabricante da placa antes de reativar.'
+    }
+    # ToArray: no PowerShell 5.1, @() sobre List[object] lança "Argument types do not match"
+    $lista.ToArray()
+}
+
+function Show-PerfilHardware($Perfil) {
+    Write-Log '[Hardware] O que foi detectado neste PC' 'TITULO'
+    $linha = { param($Rotulo, $Valor) Write-Log ('  {0,-22} {1}' -f $Rotulo, $(if ($null -eq $Valor -or "$Valor" -eq '') { 'indisponível' } else { $Valor })) }
+    $w = $Perfil.Windows
+    & $linha 'Windows' $(if ($w) { '{0} {1} {2} (build {3})' -f $w.Nome, $w.Edicao, $w.Versao, $w.BuildCompleto })
+    $c = $Perfil.Cpu
+    if ($c) {
+        $hib = if ($c.Hibrida) { ', híbrida: {0} P + {1} E' -f $c.NucleosP, $c.NucleosE } elseif ($c.Hibrida -eq $false) { '' } else { ', núcleos P/E indisponível' }
+        & $linha 'Processador' ('{0} ({1} núcleos, {2} threads{3})' -f $c.Nome, $c.Nucleos, $c.Threads, $hib)
+    } else { & $linha 'Processador' $null }
+    $r = $Perfil.Ram
+    & $linha 'Memória RAM' $(if ($r) { '{0} GB {1} em {2} pente(s), {3}' -f $r.TotalGB, $r.Tipo, $r.Pentes, $(if ($r.VelocidadeMHz) { "$($r.VelocidadeMHz) MHz" } else { 'velocidade indisponível' }) })
+    if (@($Perfil.Placas).Count -eq 0) { & $linha 'Placa de vídeo' $null }
+    foreach ($g in @($Perfil.Placas)) {
+        $vram = if ($g.VramMB) { '{0:N0} MB' -f $g.VramMB } else { 'VRAM indisponível' }
+        $drv = if ($g.DriverNvidia) { "$($g.DriverVersao) / NVIDIA $($g.DriverNvidia)" } else { $g.DriverVersao }
+        & $linha 'Placa de vídeo' ('{0} ({1}, {2}), driver {3} de {4}' -f $g.Nome, $g.Tipo, $vram, $drv, $g.DriverData)
+    }
+    & $linha 'Disco do Windows' $(if ($Perfil.Disco) { '{0} ({1}, {2})' -f $Perfil.Disco.Modelo, $(if ($Perfil.Disco.Tipo) { $Perfil.Disco.Tipo } else { 'tipo indisponível' }), $Perfil.Disco.Barramento })
+    & $linha 'Placa-mãe' $Perfil.PlacaMae
+    & $linha 'BIOS' $Perfil.Bios
+    & $linha 'Tipo de PC' $(if ($Perfil.TipoPc -eq 'Notebook') { 'Notebook ({0})' -f $(if ($Perfil.NaBateria) { 'na bateria' } else { 'na tomada' }) } else { 'Desktop' })
+    & $linha 'HAGS' $Perfil.Hags
+    & $linha 'MPO' $Perfil.Mpo
+    foreach ($i in @($Perfil.Indisponivel)) { Write-Host "  indisponível - $i" -ForegroundColor DarkGray }
+    $recomendacoes = @(Get-RecomendacoesHardware $Perfil)
+    if ($recomendacoes.Count -gt 0) {
+        Write-Host ''
+        Write-Host '  Para este hardware (só informação, nada é alterado):' -ForegroundColor Cyan
+        foreach ($rec in $recomendacoes) { Write-Log "  - $($rec.Texto)" $(if ($rec.Nivel -eq 'aviso') { 'AVISO' } else { 'INFO' }) }
+    }
+}
+
 Export-ModuleMember -Function @(
     'Initialize-KitComum', 'Set-ArquivoLog', 'Write-Log', 'Confirm-Acao',
     'Expand-ListaJson', 'Read-ListaJson', 'Write-ArquivoSeguro',
@@ -1186,5 +1503,7 @@ Export-ModuleMember -Function @(
     'Get-CategoriaEntrada', 'Get-GrupoEntrada', 'Select-FiltroRestauracao',
     'Get-Metrica', 'Get-MedicaoSistema', 'Get-MedicoesSistema', 'Save-MedicaoSistema', 'Format-Metrica',
     'Compare-MedicoesSistema', 'Show-ComparacaoMedicoes', 'Show-MedicaoSistema', 'Get-EstatisticasQuadros',
-    'Invoke-MenuMedicao'
+    'Invoke-MenuMedicao',
+    'ConvertTo-InfoNucleos', 'Get-InfoNucleos', 'ConvertTo-MegabytesMemoria', 'Get-TipoPlacaVideo', 'Get-VersaoDriverNvidia', 'Get-InfoWindows',
+    'Get-PerfilHardware', 'Get-ResumoHardware', 'Get-RecomendacoesHardware', 'Show-PerfilHardware', 'Get-EstadoMpo'
 )
