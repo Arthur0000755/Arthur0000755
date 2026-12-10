@@ -119,6 +119,9 @@ Describe 'Conformidade: ajustes sem efeito comprovado' -Tag 'Conformidade' {
         @(Get-GravacoesRegistro 'SvcHostSplitThresholdInKB') | ForEach-Object { "$($_.Script) linha $($_.Linha)" } |
             Should -BeNullOrEmpty
     }
+    It 'nenhum script promete ganho de FPS sem medição (percentual ou "mais FPS")' {
+        Find-CodigoProibido '(?i)(at[eé]\s+\d+\s*%|\d+\s*%\s*(a mais\s+)?de\s+FPS|mais\s+FPS)' | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Conformidade: <Regra> <Valor> só com confirmação (padrão Não)' -Tag 'Conformidade' -ForEach $ajustesConfirmados {

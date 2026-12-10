@@ -648,11 +648,11 @@ function Invoke-Verificacao {
                 if ([int]$bar.Groups[1].Value -gt 256) {
                     & $ok "Resizable BAR ativo ($($g.Name))"
                 } elseif ($g.Name -match 'RTX\s*[345]0\d0') {
-                    & $ruim 'Resizable BAR desligado' 'Na BIOS: ligue "Above 4G Decoding" e "Re-Size BAR Support" (o CSM precisa estar desligado). Até 10% de FPS em vários jogos.'; $problemas++
+                    & $ruim 'Resizable BAR desligado' 'Na BIOS: ligue "Above 4G Decoding" e "Re-Size BAR Support" (o CSM precisa estar desligado). O efeito varia por jogo e placa: meça com a opção [2] antes e depois.'; $problemas++
                 }
             }
         } elseif ($g.Name -match 'Arc.*\b[AB]\d{3}') {
-            Write-Host '  [i]    Placas Intel Arc perdem MUITO desempenho sem Resizable BAR: confira na BIOS ("Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
+            Write-Host '  [i]    A Intel exige Resizable BAR nas placas Arc para o desempenho previsto: confira na BIOS ("Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
         } elseif ($g.Name -match 'RX\s*[6-9]\d{3}') {
             Write-Host '  [i]    Confira no AMD Software se o "Smart Access Memory" está ativo (na BIOS: "Above 4G Decoding" e "Re-Size BAR").' -ForegroundColor Cyan
         }
@@ -777,7 +777,7 @@ function Invoke-Verificacao {
 
     Write-Host ''
     if ($problemas -eq 0) { Write-Log 'Nenhum problema importante encontrado.' 'OK' }
-    else { Write-Log "$problemas ponto(s) para corrigir. Os itens de hardware/BIOS costumam dar MAIS FPS que qualquer ajuste do Windows." 'AVISO' }
+    else { Write-Log "$problemas ponto(s) para corrigir. Os itens de hardware/BIOS costumam pesar mais no desempenho que os ajustes do Windows; confirme medindo com a opção [2]." 'AVISO' }
 }
 
 # ---------------------------------------------------------------------------
@@ -934,7 +934,7 @@ function Set-PlanoEnergiaJogos {
     $notebook = Test-Notebook
 
     if ($notebook) {
-        if (-not (Confirm-Acao 'Notebook: ativar plano "Alto desempenho"? (mais FPS na tomada, gasta mais bateria)' $true)) { return }
+        if (-not (Confirm-Acao 'Notebook: ativar plano "Alto desempenho"? (evita que CPU e GPU reduzam a frequência na tomada; gasta mais bateria)' $true)) { return }
         $alvo = '8c5e7fda-e8bf-4a96-9a85-cf2dd4252f43'
     } else {
         # Desktop: "Desempenho Máximo" (Ultimate). Reaproveita se já existir, para não duplicar.
