@@ -2,15 +2,17 @@
 
 Gerado a partir de `Catalogo-Ajustes.json`. O arquivo JSON é a fonte; esta página é só para leitura.
 
-| Nível | Significado | Como é aplicado |
+| Nível | Significado (efeito **técnico**) | Como é aplicado |
 |---|---|---|
-| **Comprovado** | Efeito documentado pela Microsoft ou verificável sempre | Aplicado com prévia e pergunta (padrão Sim) |
-| **Dependente** | O efeito depende do hardware, do driver, do disco ou do uso | Só quando a condição existe (ex.: HD, duas placas de vídeo), com prévia e pergunta |
-| **Experimental** | Sem ganho comprovado; só para teste com medição | Só pelo [8] Avançado, com pergunta de resposta padrão **Não** |
+| **Comprovado** | O efeito técnico é documentado pela Microsoft ou verificável sempre (ex.: a política desliga o recurso) | Aplicado com prévia e pergunta (padrão Sim) |
+| **Dependente** | O efeito técnico depende do hardware, do driver, do disco ou do uso | Só quando a condição existe (ex.: HD, duas placas de vídeo), com prévia e pergunta |
+| **Experimental** | Sem efeito comprovado; só para teste com medição | Só pelo [8] Avançado, com pergunta de resposta padrão **Não** |
+
+> **O nível não é evidência de ganho de desempenho.** Ele diz se o ajuste faz tecnicamente o que promete. Se o PC ficou mais rápido só se sabe medindo no próprio PC, antes e depois, pela coluna *Como medir*. Os testes automáticos provam que o ajuste é gravado, tem backup e volta ao original; eles não medem desempenho. Veja *Evidência: funcionamento técnico x ganho de desempenho* no README.
 
 ## Otimizar-Windows
 
-| ID | Ajuste | Nível | Build mínimo | Por quê | Como medir |
+| ID | Ajuste | Nível | Build mínimo | Por quê (efeito técnico) | Como medir o ganho real |
 |---|---|---|---|---|---|
 | `WIN-PRIV-TELEMETRIA` | Telemetria no mínimo permitido | Comprovado | — | Política oficial da Microsoft (Diagnóstico e comentários). No Home/Pro o Windows trata 0 como "Obrigatório" (o mínimo dessas edições); também desliga os pedidos de avaliação. | Configurações > Privacidade > Diagnóstico e comentários mostra "gerenciado pela organização". |
 | `WIN-PRIV-PUBLICIDADE` | ID de publicidade e experiências personalizadas | Comprovado | — | Desliga o identificador de anúncios e o uso dos dados de diagnóstico para dicas e ofertas (opções do próprio Windows). | Configurações > Privacidade > Geral: as opções aparecem desligadas. |
@@ -31,7 +33,7 @@ Gerado a partir de `Catalogo-Ajustes.json`. O arquivo JSON é a fonte; esta pág
 
 ## Otimizar-Jogos
 
-| ID | Ajuste | Nível | Build mínimo | Por quê | Como medir |
+| ID | Ajuste | Nível | Build mínimo | Por quê (efeito técnico) | Como medir o ganho real |
 |---|---|---|---|---|---|
 | `JOG-MODO-JOGO` | Modo de Jogo | Comprovado | — | Recurso do próprio Windows (já vem ligado): durante o jogo o Windows prioriza o processo dele e segura atualizações. | Configurações > Jogos > Modo de Jogo aparece ligado. |
 | `JOG-GAMEDVR` | Gravação em segundo plano (Game DVR) | Comprovado | — | A gravação contínua dos últimos minutos usa GPU e disco o tempo todo durante o jogo. | FPS médio e 1% low com a opção [2], antes e depois. |

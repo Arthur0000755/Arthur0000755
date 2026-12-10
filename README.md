@@ -152,7 +152,7 @@ A Integridade de Memória (HVCI) e o Windows Defender **não são alterados** pe
 
 ### Seja honesto com o cliente
 
-Os ajustes do Windows costumam dar de 0 a 10% de FPS médio, e a melhora maior aparece no *1% low*, ou seja, menos travadinhas. Os ganhos grandes vêm do que a verificação aponta:
+O kit **não promete ganho de FPS**: o efeito dos ajustes do Windows varia de PC para PC e pode ser nenhum. O único número que vale é o medido no próprio PC com a opção [2], antes e depois (veja *Evidência: funcionamento técnico x ganho de desempenho*). Quando há diferença, ela costuma aparecer mais no *1% low* (menos travadinhas) do que no FPS médio. Os ganhos grandes vêm do que a verificação aponta:
 
 - Monitor na taxa de atualização certa
 - XMP/EXPO ativado na BIOS
@@ -196,7 +196,7 @@ O script não entra em atalhos de pasta (junções e links simbólicos), para nu
 Todo ajuste de registro que os otimizadores fazem está no `Catalogo-Ajustes.json`, com:
 
 - **ID** (ex.: `WIN-PRIV-TELEMETRIA`), categoria e título;
-- **nível**: *Comprovado* (efeito documentado), *Dependente* (depende do hardware, do driver ou do disco) ou *Experimental* (sem ganho comprovado, só para teste);
+- **nível**: *Comprovado* (o efeito **técnico** é documentado: o Windows faz o que o ajuste diz), *Dependente* (o efeito depende do hardware, do driver ou do disco) ou *Experimental* (sem efeito comprovado, só para teste). **Nenhum nível significa ganho de desempenho garantido**;
 - **build mínimo** do Windows, quando o ajuste só existe em versões mais novas;
 - **justificativa** e **como medir** o resultado;
 - os valores de registro exatos.
@@ -209,6 +209,22 @@ Como funciona:
 - O ID de cada ajuste fica registrado no backup, o que permite restaurar por item ou por categoria.
 
 A lista completa, com os valores, está em [`Docs/Catalogo-Ajustes.md`](Docs/Catalogo-Ajustes.md).
+
+## Evidência: funcionamento técnico x ganho de desempenho
+
+São duas coisas diferentes, e o kit não mistura as duas:
+
+| | Evidência de **funcionamento técnico** | Evidência de **ganho real de desempenho** |
+|---|---|---|
+| **O que responde** | O ajuste foi gravado certo, tem backup e volta ao original? | O PC ficou mais rápido para *este* cliente? |
+| **De onde vem** | Testes automáticos (CI), prévia, log, diário de alterações, documentação da Microsoft citada no catálogo | **Só** de medição no próprio PC, antes e depois, nas mesmas condições |
+| **Exemplos** | `KitComum.Tests`, `Backup.Tests`, `Conformidade.Tests`; "valor atual → novo" na prévia; `diario-alteracoes.json` | FPS médio, 1% low e frametime pela opção [2] do Otimizar-Jogos; para os outros ajustes, a coluna *Como medir* do catálogo |
+| **O que NÃO prova** | Que o PC ficou mais rápido | Que o ajuste é seguro ou reversível (isso é a outra coluna) |
+
+- Os testes do CI rodam numa chave de teste do registro, num Windows Server. Eles provam a lógica (validação, backup, restauração), **não** medem desempenho.
+- O nível **Comprovado** do catálogo é sobre o efeito técnico (ex.: "a política desliga o Copilot"), não sobre velocidade.
+- Um ganho só deve ser dito ao cliente com a medição de antes e depois do PC dele. Sem medição, o certo é dizer que **não foi medido**. Medição feita com o jogo, a resolução ou os programas abertos diferentes não serve de comparação.
+- O kit não inventa nem estima números: o histórico de FPS (`fps-historico.json`) só guarda o que foi medido.
 
 ## Diário de alterações e restauração por item
 
