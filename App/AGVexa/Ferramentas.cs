@@ -15,6 +15,8 @@ namespace AGVexa
         public string Argumentos { get; set; }
         // Se preenchido, pergunta antes de executar
         public string Confirmacao { get; set; }
+        // Mostra a prévia da otimização recomendada (aba Alterações) antes de perguntar
+        public bool ExigePrevia { get; set; }
     }
 
     // Roda os scripts .ps1 do kit (os mesmos já testados), cada um na sua janela
@@ -38,7 +40,8 @@ namespace AGVexa
                 Descricao = "Aplica a otimização recomendada do Windows sem perguntas, com ponto de restauração e backup.",
                 Script = "Otimizar-Windows.ps1",
                 Argumentos = "-Recomendado",
-                Confirmacao = "Aplicar a otimização recomendada do Windows?\n\nÉ criado um ponto de restauração antes, e tudo pode ser desfeito."
+                Confirmacao = "Aplicar a otimização recomendada do Windows?\n\nÉ criado um ponto de restauração antes, e tudo pode ser desfeito.",
+                ExigePrevia = true
             },
             new Ferramenta
             {
@@ -82,10 +85,18 @@ namespace AGVexa
             new Ferramenta
             {
                 Titulo = "Desfazer otimização do Windows",
-                Descricao = "Volta tudo o que a otimização do Windows alterou (para as de jogos, use o [R] dentro da ferramenta de jogos).",
+                Descricao = "Volta tudo o que a otimização do Windows alterou. Para desfazer um ajuste só, use a aba Alterações.",
                 Script = "Otimizar-Windows.ps1",
                 Argumentos = "-Restaurar",
-                Confirmacao = "Desfazer as alterações da otimização do Windows?"
+                Confirmacao = "Desfazer TODAS as alterações da otimização do Windows?"
+            },
+            new Ferramenta
+            {
+                Titulo = "Desfazer otimização para jogos",
+                Descricao = "Volta tudo o que a otimização para jogos alterou. Para desfazer um ajuste só, use a aba Alterações.",
+                Script = "Otimizar-Jogos.ps1",
+                Argumentos = "-Restaurar",
+                Confirmacao = "Desfazer TODAS as alterações da otimização para jogos?"
             }
         };
 
@@ -128,12 +139,14 @@ namespace AGVexa
             string argumentos = (f.Argumentos ?? "").Replace("{pasta}", Aspas(pastaAtendimento));
             // O "& script" roda o .ps1; no fim a janela espera o ENTER para o técnico ler o resultado
             // (os modos automáticos dos scripts fecham a janela assim que terminam).
-            string comando = "& " + Aspas(caminho) + " " + argumentos + "; " +
+            // O código de saída do script é devolvido (a restauração usa 1 = incompleta).
+            string comando = "$global:LASTEXITCODE = 0; & " + Aspas(caminho) + " " + argumentos + "; $codigo = $LASTEXITCODE; " +
                 "Write-Host ''; Write-Host 'Concluído. Pressione ENTER para fechar esta janela.' -ForegroundColor Green; " +
-                "Read-Host | Out-Null";
+                "Read-Host | Out-Null; exit $codigo";
 
+            // Aspas duplas dentro do comando (ex.: nome de um ajuste) vão escapadas na linha de comando
             var inicio = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -Command \"" + comando + "\"")
+                "-NoProfile -ExecutionPolicy Bypass -Command \"" + comando.Replace("\"", "\\\"") + "\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = false,
@@ -150,7 +163,7 @@ namespace AGVexa
         }
 
         // Texto entre aspas simples do PowerShell (aspas simples internas viram duas)
-        static string Aspas(string texto)
+        public static string Aspas(string texto)
         {
             return "'" + texto.Replace("'", "''") + "'";
         }

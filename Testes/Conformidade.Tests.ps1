@@ -452,3 +452,43 @@ Describe 'Conformidade: antivírus (E7)' -Tag 'Conformidade' {
         $texto | Should -Match 'O=Intel Corporation'
     }
 }
+
+Describe 'Conformidade: integração com o AG Vexa (E9)' -Tag 'Conformidade' {
+    It 'a prévia do AG Vexa cobre exatamente os ajustes da otimização recomendada' {
+        # Ajustes do catálogo citados nas funções que o Invoke-Recomendado chama
+        $def = @(Get-DefinicoesFuncao 'Otimizar-Windows.ps1' | Where-Object Name -eq 'Invoke-Recomendado')[0]
+        $chamadas = @($def.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            ForEach-Object { $_.GetCommandName() } | Sort-Object -Unique)
+        $chamadas.Count | Should -BeGreaterThan 0
+        $texto = Get-TextoFuncoes 'Otimizar-Windows.ps1' $chamadas
+        $usados = @([regex]::Matches($texto, "'(WIN-[A-Z0-9-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $ast = Get-AstScript 'Estado-Kit.ps1'
+        $lista = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$Script:IdsRecomendado' }, $true)
+        $lista | Should -Not -BeNullOrEmpty
+        $previa = @([regex]::Matches($lista.Right.Extent.Text, "'(WIN-[A-Z0-9-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $previa | Should -Be $usados
+    }
+    It 'o Estado-Kit.ps1 só lê: modo simulação e nenhuma chamada que grave no sistema' {
+        $texto = Get-CodigoSemComentarios 'Estado-Kit.ps1'
+        $texto | Should -Match 'Initialize-KitComum[^\r\n]*`?\s*[^\r\n]*-Simular'
+        $texto | Should -Not -Match '(?i)\b(Set-Reg|Add-Backup|Save-Backup|Import-Backup|Invoke-Restaura\w*|Set-ItemProperty|New-ItemProperty|Remove-Item|Remove-ItemProperty|Set-Service|Stop-Service)\b'
+        # A única gravação é o arquivo de saída pedido pelo AG Vexa
+        @([regex]::Matches($texto, 'Write-ArquivoSeguro')).Count | Should -Be 1
+    }
+    It 'o Get-EstadoKit não grava nada (lê o backup direto, sem o Import-Backup)' {
+        $ast = Get-AstScript 'KitComum.psm1'
+        $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-EstadoKit' }, $true)
+        $f | Should -Not -BeNullOrEmpty
+        $f.Extent.Text | Should -Not -Match '(?i)\b(Import-Backup|Save-Backup|Add-Backup|Write-ArquivoSeguro|Add-RegistroDiario|Set-Reg|Set-ItemProperty|New-Item|Remove-Item|Copy-Item|Move-Item)\b'
+    }
+    It 'a restauração por parâmetro repassa -Grupo e -Categoria e indica restauração incompleta (<_>)' -ForEach @('Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1') {
+        $ast = Get-AstScript $_
+        $bloco = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$Restaurar' -and -not (Get-FuncaoDoNo $n) }, $true)
+        $bloco | Should -Not -BeNullOrEmpty
+        $texto = $bloco.Extent.Text
+        $texto | Should -Match '\$filtro\.Grupo = \$Grupo'
+        $texto | Should -Match '\$filtro\.Categoria = \$Categoria'
+        $texto | Should -Match 'Invoke-Restaurar @filtro'
+        $texto | Should -Match 'Completo\) \{ exit 1 \}'
+    }
+}

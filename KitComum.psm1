@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
     Módulo comum do kit AG Vexa: log, confirmação, leitura de JSON, backup, registro
-    medição antes e depois (E5) e detecção de hardware (E6).
+    medição antes e depois (E5), detecção de hardware (E6) e o estado lido pelo AG Vexa (E9).
     Usado pelo Otimizar-Windows.ps1 e pelo Otimizar-Jogos.ps1 (fica na mesma pasta).
 
     Regras que valem para toda alteração feita por aqui:
@@ -460,6 +460,102 @@ function Select-GrupoRestauracao($Grupos) {
     $n = 0
     if ([int]::TryParse((Read-Host 'Número'), [ref]$n) -and $n -ge 1 -and $n -le $Grupos.Count) { return $Grupos[$n - 1] }
     $null
+}
+
+# ---------------------------------------------------------------------------
+# Estado para o programa AG Vexa (E9): só leitura
+# ---------------------------------------------------------------------------
+<#
+    Junta num objeto o que o AG Vexa mostra: o backup de cada otimizador agrupado por
+    ajuste (para a restauração individual), a prévia dos ajustes do catálogo e as
+    últimas linhas do diário. NÃO grava nada: o backup é lido direto do arquivo (sem a
+    cópia de importação do Import-Backup) e o módulo deve estar em modo simulação.
+      -IdsPrevia     ajustes do catálogo da prévia (os da otimização recomendada)
+      -Observacoes   texto extra por Id (ex.: ajuste que só vale em HD)
+#>
+function Get-EstadoKit {
+    param(
+        [string[]]$IdsPrevia = @(),
+        [hashtable]$Observacoes = @{},
+        [int]$UltimosDiario = 300
+    )
+    $dataDir = $Script:Estado.DataDir
+    $origemAntes = $Script:Estado.Origem
+    $scripts = New-Object System.Collections.ArrayList
+    foreach ($s in @(
+            @{ Script = 'Otimizar-Windows'; Arquivo = 'backup.json' },
+            @{ Script = 'Otimizar-Jogos'; Arquivo = 'backup-jogos.json' })) {
+        $Script:Estado.Origem = $s.Script   # liga entradas antigas ao catálogo do script certo
+        $arquivo = Join-Path $dataDir $s.Arquivo
+        $info = [ordered]@{ Script = $s.Script; Arquivo = $arquivo; Existe = $false; Legivel = $true; Erro = $null; Grupos = @() }
+        if (Test-Path -LiteralPath $arquivo) {
+            $info.Existe = $true
+            try {
+                $entradas = @(Read-ListaJson $arquivo | Where-Object { $_.PSObject.Properties.Name -contains 'Kind' })
+                foreach ($e in $entradas) {
+                    if ($e.Kind -in 'Registry', 'RegKeyCriada' -and $e.PSObject.Properties.Name -notcontains 'Ajuste') { Add-AjusteEntradaAntiga $e }
+                }
+                $info.Grupos = @(foreach ($g in @($entradas | Group-Object { Get-GrupoEntrada $_ } | Sort-Object Name)) {
+                        $primeira = $g.Group[0]
+                        $idAjuste = if ($primeira.PSObject.Properties.Name -contains 'Ajuste') { [string]$primeira.Ajuste } else { '' }
+                        $ajuste = if ($idAjuste) { Get-AjusteCatalogo $idAjuste } else { $null }
+                        [pscustomobject]@{
+                            Grupo     = [string]$g.Name
+                            Categoria = [string](Get-CategoriaEntrada $primeira)
+                            Ajuste    = $idAjuste
+                            Nivel     = $(if ($ajuste) { [string]$ajuste.Nivel } else { '' })
+                            Quantidade = [int]$g.Count
+                            Itens     = @(foreach ($e in $g.Group) {
+                                    $existia = -not ($e.PSObject.Properties.Name -contains 'Existed' -and -not $e.Existed)
+                                    [pscustomobject]@{
+                                        Tipo     = [string]$e.Kind
+                                        Item     = $(if ($e.Name) { "$($e.Path)\$($e.Name)" } else { [string]$e.Path })
+                                        Original = $(if ($existia) { Format-ValorRegistro $e.Value } else { '(não existia)' })
+                                    }
+                                })
+                        }
+                    })
+            } catch {
+                $info.Legivel = $false
+                $info.Erro = $_.Exception.Message
+            }
+        }
+        [void]$scripts.Add([pscustomobject]$info)
+    }
+    $Script:Estado.Origem = $origemAntes
+
+    $previa = @(foreach ($l in @(Get-PreviaAjustes $IdsPrevia)) {
+            [pscustomobject]@{
+                Id = [string]$l.Id; Titulo = [string]$l.Titulo; Nivel = [string]$l.Nivel
+                Item = "$($l.Path)\$($l.Name)"; Atual = (Format-ValorRegistro $l.Atual); Novo = (Format-ValorRegistro $l.Novo)
+                Situacao = [string]$l.Situacao; Observacao = $(if ($Observacoes.ContainsKey($l.Id)) { [string]$Observacoes[$l.Id] } else { '' })
+            }
+        })
+
+    $diarioErro = $null
+    $diario = @()
+    try {
+        $diario = @(foreach ($l in @(Get-DiarioAlteracoes $UltimosDiario)) {
+                [pscustomobject]@{
+                    Data = [string]$l.Data; Script = [string]$l.Script; Acao = [string]$l.Acao; Ajuste = [string]$l.Ajuste
+                    Item = $(if ($l.Name) { "$($l.Path)\$($l.Name)" } else { [string]$l.Path })
+                    Antes = [string]$l.Antes; Depois = [string]$l.Depois; Erro = [string]$l.Erro
+                }
+            })
+    } catch {
+        $diarioErro = $_.Exception.Message
+    }
+
+    [pscustomobject]@{
+        Versao     = 1
+        Gerado     = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss')
+        Computador = [string]$env:COMPUTERNAME
+        Build      = [int](Get-BuildWindows)
+        Scripts    = $scripts.ToArray()
+        Previa     = $previa
+        Diario     = $diario
+        DiarioErro = $diarioErro
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -1500,7 +1596,7 @@ Export-ModuleMember -Function @(
     'Test-CatalogoAjustes', 'Get-CatalogoAjustes', 'Get-AjusteCatalogo', 'Test-ItemCatalogo', 'Format-ValorRegistro',
     'Get-PreviaAjustes', 'Show-PreviaAjustes', 'Invoke-AjustesCatalogo',
     'Add-RegistroDiario', 'Get-DiarioAlteracoes', 'Show-DiarioAlteracoes', 'Add-AjusteEntradaAntiga',
-    'Get-CategoriaEntrada', 'Get-GrupoEntrada', 'Select-FiltroRestauracao',
+    'Get-CategoriaEntrada', 'Get-GrupoEntrada', 'Select-FiltroRestauracao', 'Get-EstadoKit',
     'Get-Metrica', 'Get-MedicaoSistema', 'Get-MedicoesSistema', 'Save-MedicaoSistema', 'Format-Metrica',
     'Compare-MedicoesSistema', 'Show-ComparacaoMedicoes', 'Show-MedicaoSistema', 'Get-EstatisticasQuadros',
     'Invoke-MenuMedicao',

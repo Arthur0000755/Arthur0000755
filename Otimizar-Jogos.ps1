@@ -52,13 +52,26 @@
     Uso interno do modo automático: fica esperando um jogo abrir e inicia a
     sessão sozinho. É executado pela tarefa agendada, numa janela minimizada.
 
+.PARAMETER Restaurar
+    Desfaz as otimizações para jogos registradas no backup, sem abrir o menu (tudo,
+    ou só o que -Grupo ou -Categoria escolherem).
+
+.PARAMETER Grupo
+    Usado com -Restaurar: restaura só este ajuste/item do backup (o nome que aparece
+    no [R] > [3] e na aba Alterações do AG Vexa).
+
+.PARAMETER Categoria
+    Usado com -Restaurar: restaura só esta categoria do backup.
+
 .EXAMPLE
     .\Otimizar-Jogos.ps1
+    .\Otimizar-Jogos.ps1 -Restaurar -Grupo 'JOG-MODO-JOGO - Modo de Jogo'
     .\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe
     .\Otimizar-Jogos.ps1 -SessaoJogo cs2.exe -PrioridadeAlta
 #>
 [CmdletBinding()]
-param([switch]$Simular, [string]$SessaoJogo, [switch]$Monitor, [switch]$PrioridadeAlta)
+param([switch]$Simular, [string]$SessaoJogo, [switch]$Monitor, [switch]$PrioridadeAlta,
+    [switch]$Restaurar, [string]$Grupo, [string]$Categoria)
 
 $ErrorActionPreference = 'Continue'
 
@@ -73,6 +86,9 @@ if (-not $ehAdmin -or $PSVersionTable.PSEdition -eq 'Core') {
     if ($SessaoJogo) { $argumentos += '-SessaoJogo', "`"$SessaoJogo`"" }
     if ($Monitor) { $argumentos += '-Monitor' }
     if ($PrioridadeAlta) { $argumentos += '-PrioridadeAlta' }
+    if ($Restaurar) { $argumentos += '-Restaurar' }
+    if ($Grupo) { $argumentos += '-Grupo', "`"$Grupo`"" }
+    if ($Categoria) { $argumentos += '-Categoria', "`"$Categoria`"" }
     $inicio = @{ FilePath = 'powershell.exe'; ArgumentList = $argumentos }
     if (-not $ehAdmin) { $inicio.Verb = 'RunAs' }
     Start-Process @inicio
@@ -1991,6 +2007,7 @@ function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
         }
     }
     $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-jogos-restaurado' -Categoria $Categoria -Grupo $Grupo
+    $Script:UltimaRestauracao = $r
     if ($r.Completo) {
         if (-not ($Categoria -or $Grupo)) {
             # Os ajustes experimentais voltaram ao original junto com o backup
@@ -2008,6 +2025,19 @@ function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
 # Menu
 # ---------------------------------------------------------------------------
 Restore-SessaoPendente
+
+if ($Restaurar) {
+    # Sem -Grupo/-Categoria restaura tudo; com eles, só a parte escolhida (aba Alterações do AG Vexa)
+    $filtro = @{}
+    if ($Grupo) { $filtro.Grupo = $Grupo }
+    if ($Categoria) { $filtro.Categoria = $Categoria }
+    $Script:UltimaRestauracao = $null
+    Invoke-Restaurar @filtro
+    Write-Host ''
+    Write-Host "Log: $Script:LogFile" -ForegroundColor DarkGray
+    if ($Script:UltimaRestauracao -and -not $Script:UltimaRestauracao.Completo) { exit 1 }
+    exit
+}
 
 if ($Monitor) {
     Start-MonitorJogos

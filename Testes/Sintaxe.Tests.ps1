@@ -13,10 +13,11 @@ BeforeDiscovery {
     # Se um deles sumir, o botão do programa para de funcionar.
     $interface = @(
         @{ Nome = 'Diagnostico-PC.ps1';   Parametros = @('Pasta', 'NaoAbrir') }
-        @{ Nome = 'Otimizar-Windows.ps1'; Parametros = @('Recomendado', 'RemoverApps', 'Restaurar', 'Simular', 'SemPontoRestauracao') }
+        @{ Nome = 'Otimizar-Windows.ps1'; Parametros = @('Recomendado', 'RemoverApps', 'Restaurar', 'Simular', 'SemPontoRestauracao', 'Grupo', 'Categoria') }
         @{ Nome = 'Reparar-Windows.ps1';  Parametros = @('Completo') }
         @{ Nome = 'Limpeza-Profunda.ps1'; Parametros = @('SemPerguntas', 'PastaLog') }
-        @{ Nome = 'Otimizar-Jogos.ps1';   Parametros = @('Simular', 'SessaoJogo', 'Monitor', 'PrioridadeAlta') }
+        @{ Nome = 'Otimizar-Jogos.ps1';   Parametros = @('Simular', 'SessaoJogo', 'Monitor', 'PrioridadeAlta', 'Restaurar', 'Grupo', 'Categoria') }
+        @{ Nome = 'Estado-Kit.ps1';       Parametros = @('Saida', 'DataDir') }
     )
 }
 
