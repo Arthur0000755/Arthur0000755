@@ -42,7 +42,7 @@ Describe 'Backup e restauração com o <Script>' -Tag 'Windows' -ForEach @(
 ) {
     BeforeAll {
         $funcoes = @('Invoke-Restaurar')
-        if ($Script -eq 'Otimizar-Jogos.ps1') { $funcoes += 'Set-OpcaoDirectX', 'Get-JogosCadastrados' }
+        if ($Script -eq 'Otimizar-Jogos.ps1') { $funcoes += 'Set-OpcaoDirectX', 'Get-JogosCadastrados', 'Get-AjustesExperimentaisAtivos', 'Save-AjustesExperimentaisAtivos' }
         . ([scriptblock]::Create((Get-TextoFuncoes $Script $funcoes)))
     }
     BeforeEach {

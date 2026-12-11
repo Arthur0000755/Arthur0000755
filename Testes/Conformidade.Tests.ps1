@@ -483,7 +483,9 @@ Describe 'Conformidade: integração com o AG Vexa (E9)' -Tag 'Conformidade' {
     }
     It 'a restauração por parâmetro repassa -Grupo e -Categoria e indica restauração incompleta (<_>)' -ForEach @('Otimizar-Windows.ps1', 'Otimizar-Jogos.ps1') {
         $ast = Get-AstScript $_
-        $bloco = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$Restaurar' -and -not (Get-FuncaoDoNo $n) }, $true)
+        # O bloco principal (não o da reabertura como administrador, que só repassa o parâmetro)
+        $bloco = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$Restaurar' -and
+                -not (Get-FuncaoDoNo $n) -and $n.Extent.Text -match 'Invoke-Restaurar' }, $true)
         $bloco | Should -Not -BeNullOrEmpty
         $texto = $bloco.Extent.Text
         $texto | Should -Match '\$filtro\.Grupo = \$Grupo'
