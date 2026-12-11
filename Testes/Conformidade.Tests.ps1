@@ -494,3 +494,67 @@ Describe 'Conformidade: integração com o AG Vexa (E9)' -Tag 'Conformidade' {
         $texto | Should -Match 'Completo\) \{ exit 1 \}'
     }
 }
+
+Describe 'Conformidade: documentação das alterações fora do catálogo (E10)' -Tag 'Conformidade' {
+    BeforeAll {
+        $script:DocAlteracoes = Get-Content (Join-Path (Get-RaizKit) 'Docs\Alteracoes-do-Kit.md') -Raw -Encoding UTF8
+
+        # Textos de uma lista "$Script:Nome = ..." do script (chaves, se for tabela)
+        function Get-ItensLista([string]$Arquivo, [string]$Variavel) {
+            $ast = Get-AstScript $Arquivo
+            $atrib = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $n.Left.Extent.Text -eq $Variavel }, $true)
+            if (-not $atrib) { throw "$Variavel não encontrada em $Arquivo" }
+            $tabela = $atrib.Right.Find({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)
+            if ($tabela) { return @($tabela.KeyValuePairs | ForEach-Object { $_.Item1.Value }) }
+            @($atrib.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) |
+                ForEach-Object Value)
+        }
+    }
+
+    It 'lista cada item de <Variavel> (<Arquivo>)' -ForEach @(
+        @{ Arquivo = 'Otimizar-Windows.ps1'; Variavel = '$Script:ServicosDesativar' }
+        @{ Arquivo = 'Otimizar-Windows.ps1'; Variavel = '$Script:ServicosManual' }
+        @{ Arquivo = 'Otimizar-Windows.ps1'; Variavel = '$Script:TarefasDesativar' }
+        @{ Arquivo = 'Otimizar-Windows.ps1'; Variavel = '$Script:Bloatware' }
+        @{ Arquivo = 'Otimizar-Jogos.ps1'; Variavel = '$Script:AppsSegundoPlano' }
+        @{ Arquivo = 'Otimizar-Jogos.ps1'; Variavel = '$servicos' }
+    ) {
+        $itens = @(Get-ItensLista $Arquivo $Variavel)
+        $itens.Count | Should -BeGreaterThan 0
+        foreach ($i in $itens) { $script:DocAlteracoes | Should -Match ([regex]::Escape("``$i``")) -Because "$Variavel contém $i" }
+    }
+
+    It 'lista os serviços opcionais e os tipos de backup que não são de registro' {
+        foreach ($s in 'Spooler', 'WSearch', 'SysMain', 'PowerPlan', 'Fsutil', 'Task', 'PageFile', 'MMAgent', 'ScheduledTask', 'DefenderExclusion') {
+            $script:DocAlteracoes | Should -Match ([regex]::Escape("``$s``")) -Because $s
+        }
+    }
+
+    It 'o nome da tarefa do modo automático é o mesmo do script' {
+        $nome = @(Get-ItensLista 'Otimizar-Jogos.ps1' '$Script:NomeTarefa')[0]
+        $script:DocAlteracoes | Should -Match ([regex]::Escape("``$nome``"))
+    }
+
+    It 'o README aponta para a página' {
+        Get-Content (Join-Path (Get-RaizKit) 'README.md') -Raw -Encoding UTF8 | Should -Match ([regex]::Escape('Docs/Alteracoes-do-Kit.md'))
+    }
+
+    It 'o plano Desempenho Máximo (Ultimate) nunca é escolhido em notebook' {
+        $ultimate = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+        $funcao = Get-DefinicoesFuncao 'Otimizar-Jogos.ps1' | Where-Object Name -eq 'Set-PlanoEnergiaJogos'
+        $se = $funcao.Body.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and
+                $n.Clauses[0].Item1.Extent.Text -eq '$notebook' }, $true)
+        $se | Should -Not -BeNullOrEmpty
+        $se.Clauses[0].Item2.Extent.Text | Should -Not -Match $ultimate
+        $se.ElseClause.Extent.Text | Should -Match $ultimate
+        foreach ($s in Get-ScriptsKit) {
+            if ($s.Name -eq 'Otimizar-Jogos.ps1') { continue }
+            Get-CodigoSemComentarios $s.Name | Should -Not -Match $ultimate -Because $s.Name
+        }
+    }
+
+    It 'nenhum script desliga o TRIM (DisableDeleteNotify 1)' {
+        @(Find-CodigoProibido 'DisableDeleteNotify[''"]?\s+1\b') | Should -BeNullOrEmpty
+    }
+}
