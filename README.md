@@ -75,7 +75,7 @@ Passo a passo no `Otimizar-Jogos.ps1`:
    - Hardware e configuração: monitor rodando em 60 Hz sendo de 144 Hz, memória sem XMP/EXPO, um pente só (single channel), Resizable BAR desligado e driver de vídeo antigo.
    - Notebook: rodando na bateria ou jogando na placa integrada.
    - Disco e Windows: jogos instalados em HD mecânico, memória virtual desativada e Windows priorizando "serviços em segundo plano".
-2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. No fim, também mostra o **frametime** (médio, o tempo em que ficam 99% dos quadros e a variação). A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel, que é baixado na primeira vez. Para usar sem internet, coloque o `PresentMon-x.x.x-x64.exe` na pasta do kit.
+2. **[2] Medir FPS (antes)**: com o jogo aberto, um **contador de FPS aparece no canto da tela** enquanto você joga, com o FPS atual, a média, o *1% low* e o tempo. No fim, também mostra o **frametime** (médio, o tempo em que ficam 99% dos quadros e a variação). A medição só termina quando você aperta **Ctrl+Shift+F** ou fecha o jogo. Se quiser, dá para definir um tempo limite. Usa o [PresentMon](https://github.com/GameTechDev/PresentMon), ferramenta gratuita da Intel. **O kit não baixa nada sozinho:** baixe o `PresentMon-x.x.x-x64.exe` na [página oficial](https://github.com/GameTechDev/PresentMon/releases) e coloque na pasta do kit (na primeira vez, o script mostra o passo a passo e pode abrir a página). Antes de usar, o kit confere se o arquivo tem **assinatura digital válida da Intel**; se não tiver, não usa.
    - O contador aparece por cima do jogo nos modos "janela sem bordas" e "tela cheia sem bordas". Em "tela cheia exclusiva" ele pode ficar escondido, mas a medição funciona do mesmo jeito.
 3. **[3] Otimizações**: Modo de Jogo, Game DVR desligado, otimização de jogos em janela, mouse sem aceleração, plano de energia Desempenho Máximo e a **verificação da memória** (veja abaixo). O agendador multimídia (MMCSS) e o HAGS ficam como estão; os dois são opcionais no [8] Avançado.
 4. **[9] Modo automático**: ativa a sessão de jogo sozinha sempre que um jogo abrir (veja abaixo).
@@ -101,7 +101,10 @@ Quando o jogo fecha, tudo volta ao normal sozinho, e nada fica alterado. Se a ja
 
 ### Modo automático [9]
 
-Instala uma tarefa agendada, **"KitManutencao - Sessao de Jogo"**, que roda escondida como SYSTEM desde a hora que o Windows liga. Ela fica esperando um jogo abrir e ativa o Modo Sessão de Jogo sozinha. **Não precisa deixar nenhuma janela aberta**, e o cliente só joga.
+Instala uma tarefa agendada, **"KitManutencao - Sessao de Jogo"**, que roda **na conta de quem instalou, quando essa pessoa faz login**, numa janela **minimizada** na barra de tarefas ("Kit de Manutenção - modo automático da sessão de jogo"). Ela fica esperando um jogo abrir e ativa o Modo Sessão de Jogo sozinha. O cliente só joga. Fechar essa janela desliga o modo automático até o próximo login.
+
+- **Instale logado na conta do cliente** (a que joga). A tarefa usa privilégios de administrador só para pausar o Windows Update e mudar prioridades durante o jogo.
+- **Tarefa de versões anteriores:** as versões antigas do kit criavam a tarefa escondida, como SYSTEM. A opção [9] avisa quando encontra uma assim; use [9] > [1] para trocar pela nova.
 
 - **Jogos reconhecidos sozinhos:** os instalados pela Steam, Epic, Xbox, EA, Ubisoft, Riot e GOG, e os das pastas `Games`/`Jogos` de qualquer disco. Um programa só conta como jogo quando passa de 300 MB de RAM. Launchers, instaladores, anti-cheat e programas de erro são ignorados.
 - **Jogo em outra pasta:** cadastre pela opção [9] > [2].
@@ -327,6 +330,29 @@ Nenhuma delas aplica alteração ou promete ganho de FPS.
 - Os logs de todos os scripts ficam em `C:\ProgramData\OtimizadorWindows`.
 - Nenhum script desativa o Windows Update, o Defender ou o Firewall.
 
+## Antivírus
+
+O Microsoft Defender chegou a bloquear o `Otimizar-Jogos.ps1` como "Cavalo de Tróia" (origem **AMSI**, o exame que o Windows faz no script na hora de rodar). Não havia nada malicioso, mas o script **juntava vários comportamentos que malwares também usam**: baixava um `.exe` da internet, se copiava para o `ProgramData` e criava uma tarefa **escondida, como SYSTEM**, que rodava desde o boot com `-ExecutionPolicy Bypass`. Na E7 isso mudou, sem esconder nada do antivírus:
+
+| Antes | Agora |
+|---|---|
+| Baixava o PresentMon sozinho (`Invoke-WebRequest`) | O técnico baixa na página oficial; o kit só usa o arquivo com assinatura válida da Intel |
+| Tarefa escondida (`-WindowStyle Hidden`), como SYSTEM, no boot | Tarefa na conta do usuário, ao fazer login, janela minimizada com título e explicação |
+| Tarefa com `-ExecutionPolicy Bypass` | Tarefa com `RemoteSigned`; a cópia no `ProgramData` é desbloqueada (`Unblock-File`) na instalação |
+| `dxdiag` rodando escondido | `dxdiag` minimizado |
+
+Os scripts interativos ainda reabrem como administrador com `-ExecutionPolicy Bypass` (só na própria janela, que o técnico vê), como o `Iniciar.bat` faz.
+
+**O que NÃO fazer:** desligar o Defender, desligar a proteção em tempo real ou criar exclusões para a pasta do kit. Nenhum script do kit faz isso (é regra do projeto).
+
+**Se o Defender acusar algum script mesmo assim:**
+
+1. Na **Segurança do Windows > Proteção contra vírus e ameaças > Histórico de proteção**, anote o nome da ameaça.
+2. Envie o arquivo para análise como falso positivo no [portal oficial de envio de arquivos da Microsoft](https://www.microsoft.com/wdsi/filesubmission) (opção "Incorrectly detected as malware/malicious"). A resposta costuma sair em alguns dias e, se aceita, vale para todos os PCs após a atualização das definições.
+3. Use a versão mais recente do kit (os scripts são examinados pelo Defender no CI a cada envio, veja *Testes automáticos*).
+
+**Assinatura de código (opcional):** assinar os scripts com um certificado de assinatura de código (`Set-AuthenticodeSignature -FilePath .\Otimizar-Jogos.ps1 -Certificate $cert -TimestampServer <servidor do emissor>`) ajuda o antivírus a confiar no arquivo, principalmente com certificado de uma autoridade conhecida. **Reduz, mas não garante** que não haja alerta. Depois de assinado, qualquer edição invalida a assinatura e o script precisa ser assinado de novo.
+
 ## Parâmetros úteis
 
 ```powershell
@@ -358,9 +384,10 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |
 | `KitComum.Tests.ps1` (catálogo) | Validação do catálogo; `Set-Reg -Ajuste` só grava o que está no catálogo (caminho, nome, tipo e valor) e registra o ID no backup; build mínimo do catálogo; prévia com valor atual, novo e situação; o Não do técnico é respeitado; experimental recusado sem confirmação própria; catálogo inválido ou ausente bloqueia tudo |
 | `KitComum.Tests.ps1` (diário, E4) | Diário com data, script, ajuste, valor antes e depois; restauração por item e por categoria (só o escolhido volta, o resto fica no backup); falha numa restauração por item não tira nada do backup; backup de versão anterior importado, ligado ao catálogo, com cópia intacta e sem perda de entradas |
-| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados); nenhuma mensagem promete ganho de FPS (percentual ou "mais FPS"); a latência de entrada nunca recebe número; o histórico de FPS é gravado de forma atômica; a medição do sistema está nos dois menus e toda métrica passa pelo `Get-Metrica`; a detecção de hardware só lê o sistema; o MPO nunca é alterado nem está no catálogo; nenhum script força afinidade de CPU; o hardware detectado está nos dois menus |
+| `Conformidade.Tests.ps1` | As regras do projeto: sem limpeza de RAM, sem desligar HVCI/Defender/Windows Update/compressão de memória, MMCSS e HAGS só nas opções do Avançado com confirmação (padrão Não), prioridade Alta opcional, sem Tempo Real, nenhuma chamada a função inexistente; os otimizadores usam o `KitComum.psm1`, só gravam no registro pelo `Set-Reg` e conferem o resultado de cada backup; toda gravação cita um ajuste do catálogo; todo ajuste do catálogo é usado; experimentais só com pergunta de padrão Não; o catálogo não contém nada proibido (Defender, Windows Update, HVCI, SvcHost, Prefetch/SysMain/TRIM desligados); nenhuma mensagem promete ganho de FPS (percentual ou "mais FPS"); a latência de entrada nunca recebe número; o histórico de FPS é gravado de forma atômica; a medição do sistema está nos dois menus e toda métrica passa pelo `Get-Metrica`; a detecção de hardware só lê o sistema; o MPO nunca é alterado nem está no catálogo; nenhum script força afinidade de CPU; o hardware detectado está nos dois menus; nenhum script baixa arquivos da internet, abre janela escondida ou cria exclusões no Defender; a tarefa do modo automático é visível, na conta do usuário, ao fazer login e sem `Bypass`; o PresentMon só é usado com assinatura da Intel |
 | `Medicao.Tests.ps1` (E5) | Medição antes e depois: cada métrica é medida ou fica indisponível com o motivo (nunca zero ou estimada); medição real no Windows do CI; GPU, nvidia-smi e evento de boot ausentes viram indisponível; evento de um boot anterior é recusado; comparação só do que foi medido nos dois lados, variação abaixo de 5% não conta como ganho, avisos de build e de medição logo depois de ligar; relatório gravado; histórico acrescentado sem perda e preservado quando ilegível; frametime médio, 99% e variação |
 | `Hardware.Tests.ps1` (E6) | Detecção de hardware: núcleos P/E pela classe de eficiência, VRAM do registro (QWORD, DWORD e binário, acima de 4 GB), tipo da placa pelo nome, versão do driver NVIDIA, MPO só lido; detecção real no Windows do CI (Windows, núcleos e threads iguais ao `Win32_Processor`, RAM, HAGS, MPO); fonte com erro vira indisponível; recomendações conforme o hardware (Windows 10, CPU híbrida, VRAM só em placa dedicada, 8 GB x 32 GB, notebook, HD, MPO) sem promessa de FPS; aviso na comparação quando o driver ou a RAM mudaram |
+| `Verificar-Antivirus.ps1` (E7) | Examina uma cópia de cada arquivo do kit com o Microsoft Defender do runner (`MpCmdRun`, sem remover nada) e reprova o envio se algum for acusado. No CI, as exclusões padrão do runner são retiradas, a proteção em tempo real é ligada e um **controle** (arquivo com a frase de teste oficial do AMSI) tem de ser acusado, senão o exame não vale. **Limite:** é um exame de arquivo. O bloqueio pelo **AMSI na hora de rodar** não pode ser reproduzido no GitHub: lá o AMSI do PowerShell não acusa nem a frase de teste oficial (verificado na E7). Passar aqui **não garante** que nenhum PC vá acusar |
 | `Revisao.Tests.ps1` | A revisão dos ajustes retirados: volta ao original só o valor que ainda está como o kit gravava, respeita o "Não", guarda backup e não mexe no que o técnico ativou como experimental |
 
 No Windows (não precisa de administrador):
@@ -372,7 +399,7 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 .\Testes\Executar-Testes.ps1 -Conformidade   # só as regras do projeto
 ```
 
-O GitHub Actions (workflow **Qualidade**) roda tudo isso no Windows a cada envio, compila o AG Vexa e verifica os scripts de leads. Desde a E1, os testes de **Conformidade** também reprovam o envio.
+O GitHub Actions (workflow **Qualidade**) roda tudo isso no Windows a cada envio, compila o AG Vexa e verifica os scripts de leads. Desde a E1, os testes de **Conformidade** também reprovam o envio. Desde a E7, o job **Antivírus (Microsoft Defender)** examina os scripts a cada envio.
 
 ## Busca de leads (Google Places)
 

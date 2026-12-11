@@ -19,8 +19,8 @@
         pausa o Windows Update e mede RAM e temperatura. Prioridade Alta para o
         jogo é opcional (desligada por padrão). Tudo volta ao normal quando o
         jogo fecha.
-        No modo automático, uma tarefa agendada (escondida) inicia a sessão
-        sozinha sempre que um jogo abre.
+        No modo automático, uma tarefa agendada visível (janela minimizada, na
+        conta do usuário) inicia a sessão sozinha sempre que um jogo abre.
     [5] Prioridade de CPU permanente para um jogo (pelo registro).
     [6] Forçar um jogo a usar a placa de vídeo dedicada (notebooks).
     [7] Histórico de medições, com a comparação antes x depois.
@@ -50,7 +50,7 @@
 
 .PARAMETER Monitor
     Uso interno do modo automático: fica esperando um jogo abrir e inicia a
-    sessão sozinho. É executado escondido pela tarefa agendada.
+    sessão sozinho. É executado pela tarefa agendada, numa janela minimizada.
 
 .EXAMPLE
     .\Otimizar-Jogos.ps1
@@ -153,7 +153,7 @@ function Get-PastasJogos {
         if ((Test-Path -LiteralPath $p) -and -not ($pastas -contains $p)) { $pastas.Add($p) }
     }
 
-    # Steam: do usuário atual, dos outros usuários logados (o modo automático roda como SYSTEM) e da instalação
+    # Steam: do usuário atual, dos outros usuários logados e da instalação
     $instalacoesSteam = @(Get-Reg 'HKCU:\Software\Valve\Steam' 'SteamPath')
     foreach ($u in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
         $instalacoesSteam += Get-Reg "Registry::HKEY_USERS\$($u.PSChildName)\Software\Valve\Steam" 'SteamPath'
@@ -801,28 +801,43 @@ function Invoke-Verificacao {
 # ---------------------------------------------------------------------------
 # [2] Medição de FPS com PresentMon
 # ---------------------------------------------------------------------------
+# O PresentMon é usado só se tiver a assinatura digital válida da Intel
+function Test-AssinaturaPresentMon([string]$Caminho) {
+    $assinatura = Get-AuthenticodeSignature -LiteralPath $Caminho -ErrorAction SilentlyContinue
+    if (-not $assinatura -or $assinatura.Status -ne 'Valid') {
+        $estado = if ($assinatura) { $assinatura.Status } else { 'desconhecida' }
+        Write-Log "$Caminho não tem assinatura digital válida ($estado): não será usado." 'ERRO'
+        return $false
+    }
+    if ($assinatura.SignerCertificate.Subject -notmatch 'O=Intel Corporation') {
+        Write-Log "$Caminho é assinado por '$($assinatura.SignerCertificate.Subject)', não pela Intel: não será usado." 'ERRO'
+        return $false
+    }
+    return $true
+}
+
+# O kit não baixa executáveis sozinho: o técnico baixa o PresentMon no site oficial e
+# coloca na pasta do kit (ou em %ProgramData%\OtimizadorWindows).
 function Get-PresentMon {
     $pastas = @($PSScriptRoot, $Script:DataDir) | Where-Object { $_ }
-    $local = Get-ChildItem -Path $pastas -Filter 'PresentMon*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($local) { return $local.FullName }
-
-    Write-Host 'Para medir o FPS é usado o PresentMon, ferramenta gratuita e oficial da Intel.' -ForegroundColor Cyan
-    if (-not (Confirm-Acao 'Baixar agora do GitHub oficial (github.com/GameTechDev/PresentMon)?' $true)) { return $null }
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $versao = Invoke-RestMethod -Uri 'https://api.github.com/repos/GameTechDev/PresentMon/releases/latest' `
-            -Headers @{ 'User-Agent' = 'KitManutencaoWindows' } -UseBasicParsing
-        $arquivo = $versao.assets | Where-Object { $_.name -match '^PresentMon-[\d.]+-x64\.exe$' } | Select-Object -First 1
-        if (-not $arquivo) { throw 'arquivo da versão x64 não encontrado na última versão' }
-        $destino = Join-Path $Script:DataDir 'PresentMon.exe'
-        Write-Host "Baixando $($arquivo.name)..."
-        Invoke-WebRequest -Uri $arquivo.browser_download_url -OutFile $destino -UseBasicParsing
-        return $destino
-    } catch {
-        Write-Log "Não foi possível baixar o PresentMon: $($_.Exception.Message)" 'ERRO'
-        Write-Host 'Baixe manualmente o "PresentMon-x.x.x-x64.exe" em github.com/GameTechDev/PresentMon/releases e coloque na mesma pasta deste script.' -ForegroundColor Yellow
-        return $null
+    for ($tentativa = 0; $tentativa -lt 2; $tentativa++) {
+        $local = Get-ChildItem -Path $pastas -Filter 'PresentMon*.exe' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($local) {
+            if (Test-AssinaturaPresentMon $local.FullName) { return $local.FullName }
+            return $null
+        }
+        if ($tentativa -gt 0) { break }
+        $pagina = 'https://github.com/GameTechDev/PresentMon/releases'
+        Write-Host 'Para medir o FPS é usado o PresentMon, ferramenta gratuita e oficial da Intel.' -ForegroundColor Cyan
+        Write-Host "1. Baixe o arquivo PresentMon-x.x.x-x64.exe em: $pagina"
+        Write-Host "2. Salve na pasta do kit: $PSScriptRoot"
+        Write-Host '   Antes de usar, o kit confere se o arquivo tem a assinatura digital da Intel.'
+        if (Confirm-Acao 'Abrir a página oficial no navegador?' $true) { Start-Process $pagina }
+        Read-Host 'Depois de salvar o arquivo, pressione ENTER (ou ENTER sem baixar, para voltar)' | Out-Null
     }
+    Write-Log 'PresentMon não encontrado na pasta do kit. A medição de FPS não foi feita.' 'AVISO'
+    return $null
 }
 
 function Select-ProcessoJogo {
@@ -1440,7 +1455,7 @@ function Invoke-SessaoJogo {
 }
 
 # ---------------------------------------------------------------------------
-# Modo automático: tarefa agendada (SYSTEM, escondida) que inicia a sessão
+# Modo automático: tarefa agendada (conta do usuário, janela minimizada) que inicia a sessão
 # sozinha quando um jogo abre
 # ---------------------------------------------------------------------------
 function Get-JogosCadastrados {
@@ -1456,8 +1471,13 @@ function Get-TarefaAutomatica {
     Get-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue
 }
 
-# Laço do modo automático (roda escondido, sem ninguém olhando: tudo vai para o log)
+# Laço do modo automático (janela minimizada na barra de tarefas; tudo vai também para o log)
 function Start-MonitorJogos {
+    $Host.UI.RawUI.WindowTitle = 'Kit de Manutenção - modo automático da sessão de jogo'
+    Write-Host 'MODO AUTOMÁTICO DA SESSÃO DE JOGO' -ForegroundColor Cyan
+    Write-Host 'Esta janela espera um jogo abrir e ativa o Modo Sessão de Jogo sozinha.'
+    Write-Host 'Fechar a janela desliga o modo automático até o próximo login.'
+    Write-Host 'Para desativar de vez: Otimizar-Jogos.ps1 > [9] > [5].'
     $Script:LogFile = $Script:AutoLogFile
     if ((Test-Path $Script:LogFile) -and (Get-Item $Script:LogFile).Length -gt 2MB) {
         Move-Item -Path $Script:LogFile -Destination "$($Script:LogFile).old" -Force
@@ -1531,16 +1551,27 @@ function Install-ModoAutomatico {
             throw 'sem backup, a tarefa agendada não foi criada'
         }
         if (Get-TarefaAutomatica) { Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue }
+        # Os arquivos copiados de um download/pendrive ficam marcados como vindos da internet:
+        # desbloqueados aqui, a tarefa roda com a política RemoteSigned
+        foreach ($arquivo in @($Script:ScriptInstalado, (Join-Path $Script:DataDir 'KitComum.psm1'))) {
+            Unblock-File -LiteralPath $arquivo -ErrorAction SilentlyContinue
+        }
+        # Visível e na conta de quem está usando o PC: janela minimizada, ao fazer login.
+        # Privilégios elevados só para pausar o Windows Update e mudar prioridades durante o jogo.
+        $usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
         $acao = New-ScheduledTaskAction -Execute 'powershell.exe' `
-            -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Monitor' -f $Script:ScriptInstalado)
-        $gatilho = New-ScheduledTaskTrigger -AtStartup
-        $conta = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+            -Argument ('-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Minimized -File "{0}" -Monitor' -f $Script:ScriptInstalado)
+        $gatilho = New-ScheduledTaskTrigger -AtLogOn -User $usuario
+        $conta = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Highest
         $config = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
         Register-ScheduledTask -TaskName $Script:NomeTarefa -Action $acao -Trigger $gatilho -Principal $conta -Settings $config `
-            -Description 'Kit de Manutenção: ativa o Modo Sessão de Jogo sozinho quando um jogo abre.' -Force -ErrorAction Stop | Out-Null
+            -Description 'Kit de Manutenção: ativa o Modo Sessão de Jogo sozinho quando um jogo abre. Remova pelo Otimizar-Jogos.ps1 > [9] > [5].' `
+            -Force -ErrorAction Stop | Out-Null
+        Write-Log "  + Tarefa agendada '$Script:NomeTarefa' na conta $usuario (inicia ao fazer login, janela minimizada)." 'OK'
+        Write-Log "  + Cópia usada pela tarefa: $Script:ScriptInstalado"
         Start-ScheduledTask -TaskName $Script:NomeTarefa
-        Write-Log '  + Modo automático ativado: a sessão de jogo começa sozinha quando um jogo abre, também depois de reiniciar.' 'OK'
+        Write-Log '  + Modo automático ativado: a sessão de jogo começa sozinha quando um jogo abre, também depois de reiniciar (ao fazer login).' 'OK'
     } catch {
         Write-Log "  ! Não foi possível ativar o modo automático: $($_.Exception.Message)" 'ERRO'
     }
@@ -1571,6 +1602,10 @@ function Show-MenuAutomatico {
         if ($tarefa) {
             $estadoTarefa = if ($tarefa.State -eq 'Running') { 'ATIVADO (rodando)' } else { "ATIVADO ($($tarefa.State))" }
             Write-Host "  Situação: $estadoTarefa" -ForegroundColor Green
+            # Versões anteriores criavam a tarefa como SYSTEM e escondida (bloqueada por antivírus)
+            if ($tarefa.Principal.UserId -match '^(SYSTEM|S-1-5-18)$' -or "$($tarefa.Actions.Arguments)" -match 'Hidden|Bypass') {
+                Write-Host '  Tarefa de uma versão anterior do kit (escondida, como SYSTEM). Use [1] para atualizar.' -ForegroundColor Yellow
+            }
         } else {
             Write-Host '  Situação: DESATIVADO' -ForegroundColor Yellow
         }
@@ -1747,7 +1782,7 @@ function Get-SuporteHags {
     $arquivo = Join-Path $env:TEMP ('kit-dxdiag-{0}.txt' -f $PID)
     try {
         Remove-Item $arquivo -Force -ErrorAction SilentlyContinue
-        Start-Process -FilePath dxdiag.exe -ArgumentList '/whql:off', '/t', "`"$arquivo`"" -WindowStyle Hidden -Wait -ErrorAction Stop
+        Start-Process -FilePath dxdiag.exe -ArgumentList '/whql:off', '/t', "`"$arquivo`"" -WindowStyle Minimized -Wait -ErrorAction Stop
         for ($i = 0; $i -lt 60 -and -not (Test-Path $arquivo); $i++) { Start-Sleep -Seconds 1 }
         if (-not (Test-Path $arquivo)) { return 'Desconhecido' }
         $estados = @([regex]::Matches((Get-Content $arquivo -Raw), 'DriverSupportState:\s*(\w+)') | ForEach-Object { $_.Groups[1].Value })
