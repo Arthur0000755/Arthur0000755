@@ -532,7 +532,7 @@ Describe 'Conformidade: documentação das alterações fora do catálogo (E10)'
     }
 
     It 'o nome da tarefa do modo automático é o mesmo do script' {
-        $nome = (Get-ItensLista 'Otimizar-Jogos.ps1' '$Script:NomeTarefa')[0]
+        $nome = @(Get-ItensLista 'Otimizar-Jogos.ps1' '$Script:NomeTarefa')[0]
         $script:DocAlteracoes | Should -Match ([regex]::Escape("``$nome``"))
     }
 
