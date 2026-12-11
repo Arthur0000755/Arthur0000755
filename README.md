@@ -2,6 +2,8 @@
 
 Scripts em PowerShell para técnicos otimizarem, diagnosticarem e repararem PCs com Windows 10 e 11, inclusive máquinas antigas com HD mecânico.
 
+Versão atual: **1.1.0**. O que mudou em cada versão está no [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Como usar
 
 1. Copie a pasta inteira para um pendrive.
@@ -418,7 +420,7 @@ A pasta `Testes` tem testes que verificam os scripts **sem executá-los** e **se
 
 | Arquivo | O que verifica |
 |---|---|
-| `Sintaxe.Tests.ps1` | Todos os scripts abrem no Windows PowerShell 5.1 sem erro; UTF-8 com BOM; CRLF; `#Requires -Version 5.1`; parâmetros usados pelo AG Vexa, pelo `Iniciar.bat` e pelo Pós-Formatação continuam existindo; `.bat` em ASCII e CRLF |
+| `Sintaxe.Tests.ps1` | Todos os scripts abrem no Windows PowerShell 5.1 sem erro; UTF-8 com BOM; CRLF; `#Requires -Version 5.1`; parâmetros usados pelo AG Vexa, pelo `Iniciar.bat` e pelo Pós-Formatação continuam existindo; `.bat` em ASCII e CRLF; a versão do `Otimizar-Windows.ps1`, do AG Vexa e do `CHANGELOG.md` é a mesma |
 | `CodigoCSharp.Tests.ps1` | O código C# embutido no `Otimizar-Jogos.ps1` compila no compilador do PowerShell 5.1 (C# 5) |
 | `Backup.Tests.ps1` | Backup e restauração do registro com o módulo comum e o `[R] Restaurar` real de cada script, numa chave de teste em `HKCU\Software\AGVexaTestes` (apagada no fim): valor original guardado, restauração de DWORD/texto, valor novo removido, chave criada removida, modo simulação sem gravação, leitura de backups antigos; `-Grupo` restaura só o item escolhido e, com falha, deixa o backup intacto e marca a restauração como incompleta (E9) |
 | `KitComum.Tests.ps1` | O módulo comum: build/chave/tipo conferidos antes de gravar, backup no disco antes da alteração, alteração bloqueada quando o backup falha ou está ilegível, simulação, restauração de QWORD/ExpandString/MultiString/Binary, restauração com falha parcial (3 itens, 1 falha: backup preservado, cada item registrado, nova tentativa), log e leitura de JSON |

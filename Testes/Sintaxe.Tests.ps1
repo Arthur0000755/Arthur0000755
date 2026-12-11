@@ -88,3 +88,20 @@ Describe 'Arquivo <Nome>' -ForEach $arquivosBat {
         @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
     }
 }
+
+Describe 'Número da versão' {
+    It 'o Otimizar-Windows, o AG Vexa (csproj e manifesto) e o CHANGELOG têm a mesma versão' {
+        Import-Module (Join-Path $PSScriptRoot 'Auxiliar.psm1') -Force
+        $raiz = Get-RaizKit
+        $otimizador = Get-Content (Join-Path $raiz 'Otimizar-Windows.ps1') -Raw -Encoding UTF8
+        $projeto = Get-Content (Join-Path $raiz 'App\AGVexa\AGVexa.csproj') -Raw -Encoding UTF8
+        $manifesto = Get-Content (Join-Path $raiz 'App\AGVexa\app.manifest') -Raw -Encoding UTF8
+        $historico = Get-Content (Join-Path $raiz 'CHANGELOG.md') -Raw -Encoding UTF8
+        $versao = [regex]::Match($otimizador, "\`$Script:Versao = '(\d+\.\d+\.\d+)'").Groups[1].Value
+        $versao | Should -Not -BeNullOrEmpty
+        [regex]::Match($projeto, '<Version>([^<]+)</Version>').Groups[1].Value | Should -Be $versao
+        [regex]::Match($manifesto, 'assemblyIdentity version="([^"]+)"').Groups[1].Value | Should -Be "$versao.0"
+        # A primeira versão listada no CHANGELOG é a atual
+        [regex]::Match($historico, '(?m)^## (\d+\.\d+\.\d+)').Groups[1].Value | Should -Be $versao
+    }
+}

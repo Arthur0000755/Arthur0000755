@@ -68,7 +68,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$Script:Versao = '1.0.0'
+$Script:Versao = '1.1.0'
 
 # ---------------------------------------------------------------------------
 # Pré-requisitos: Windows, Windows PowerShell 5.1 e privilégios de administrador
