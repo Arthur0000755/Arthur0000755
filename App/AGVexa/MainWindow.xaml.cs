@@ -188,16 +188,34 @@ namespace AGVexa
         async void Executar_Click(object sender, RoutedEventArgs e)
         {
             var f = (Ferramenta)((Button)sender).Tag;
+            if (f.ExigePrevia)
+            {
+                await AplicarComPrevia(f);
+                return;
+            }
+            await RodarFerramenta(f, true);
+        }
+
+        // Resultado de uma ferramenta: o serviço registrado no atendimento e o código de saída
+        class Execucao
+        {
+            public AcaoRealizada Acao;
+            public int Codigo;
+        }
+
+        // Roda a ferramenta e registra no atendimento. Devolve null se não chegou a rodar.
+        async Task<Execucao> RodarFerramenta(Ferramenta f, bool confirmar, bool atualizarEstado = true)
+        {
             if (Ferramentas.PastaScripts == null)
             {
                 MessageBox.Show("Não encontrei os scripts do kit (.ps1).\n\nColoque o AGVexa.exe na mesma pasta dos scripts.",
                     Marca.Nome, MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return null;
             }
-            if (f.Confirmacao != null &&
+            if (confirmar && f.Confirmacao != null &&
                 MessageBox.Show(f.Confirmacao, Marca.Nome, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             {
-                return;
+                return null;
             }
 
             var alvo = atual;
@@ -209,7 +227,7 @@ namespace AGVexa
             };
             alvo.Acoes.Add(acao);
             acoes.Add(acao);
-            if (!SalvarAtendimento(alvo)) return;
+            if (!SalvarAtendimento(alvo)) return null;
 
             int codigo;
             ferramentasRodando++;
@@ -221,7 +239,7 @@ namespace AGVexa
             {
                 acao.Situacao = "Não iniciou: " + ex.Message;
                 SalvarAtendimento(alvo, false);
-                return;
+                return null;
             }
             finally
             {
@@ -232,6 +250,149 @@ namespace AGVexa
             acao.Situacao = codigo == Ferramentas.JanelaFechada ? "Interrompido (janela fechada antes do fim)" : "Concluído";
             SalvarAtendimento(alvo, false);
             if (alvo == atual) CarregarHistorico();
+            // O que mudou no PC aparece na aba Alterações
+            if (atualizarEstado && estadoKit != null && alvo == atual) await CarregarEstado(false);
+            return new Execucao { Acao = acao, Codigo = codigo };
+        }
+
+        // ------------------------------------------------------------------
+        // Alterações: prévia, backup com restauração individual e diário (E9)
+        // ------------------------------------------------------------------
+        EstadoKit estadoKit;
+        bool lendoEstado;
+
+        async Task<EstadoKit> CarregarEstado(bool avisarErro)
+        {
+            if (lendoEstado) return estadoKit;
+            if (Ferramentas.PastaScripts == null)
+            {
+                txtEstadoInfo.Text = "Scripts do kit não encontrados.";
+                return null;
+            }
+            lendoEstado = true;
+            txtEstadoInfo.Text = "Lendo o estado deste PC (janela minimizada do PowerShell, só leitura)...";
+            try
+            {
+                var est = await LeitorEstado.Gerar(Armazenamento.PastaDo(atual));
+                MostrarEstado(est);
+                return est;
+            }
+            catch (Exception ex)
+            {
+                txtEstadoInfo.Text = "Não foi possível ler o estado: " + ex.Message;
+                if (avisarErro)
+                {
+                    MessageBox.Show("Não foi possível ler o estado deste PC:\n\n" + ex.Message, Marca.Nome,
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                return null;
+            }
+            finally
+            {
+                lendoEstado = false;
+            }
+        }
+
+        void MostrarEstado(EstadoKit est)
+        {
+            estadoKit = est;
+            var grupos = est.Grupos();
+            listaPrevia.ItemsSource = est.Previa;
+            listaBackup.ItemsSource = grupos;
+            var diario = new List<LinhaDiario>(est.Diario);
+            diario.Reverse();
+            listaDiario.ItemsSource = diario;
+            DateTime gerado;
+            string quando = DateTime.TryParse(est.Gerado, out gerado) ? gerado.ToString("dd/MM/yyyy HH:mm:ss") : est.Gerado;
+            txtEstadoInfo.Text = "   Lido em " + quando + " (" + est.Computador + "): " + est.ItensAlterar() + " de " + est.Previa.Count +
+                " itens da prévia seriam alterados; " + grupos.Count + " ajustes no backup; " + est.Diario.Count + " linhas no diário.";
+            txtEstadoAvisos.Text = est.Avisos();
+        }
+
+        async void LerEstado_Click(object sender, RoutedEventArgs e)
+        {
+            await CarregarEstado(true);
+        }
+
+        async void AplicarRecomendado_Click(object sender, RoutedEventArgs e)
+        {
+            var f = Ferramentas.Lista.FirstOrDefault(x => x.ExigePrevia);
+            if (f != null) await AplicarComPrevia(f);
+        }
+
+        // Otimização recomendada: mostra a prévia na aba Alterações e só então pergunta
+        async Task AplicarComPrevia(Ferramenta f)
+        {
+            abas.SelectedItem = abaAlteracoes;
+            var est = await CarregarEstado(false);
+            string pergunta;
+            if (est == null)
+            {
+                pergunta = "Não foi possível ler a prévia neste PC.\n\nA prévia de cada ajuste também aparece na janela do PowerShell, " +
+                    "antes de ser aplicada. Aplicar a otimização recomendada mesmo assim?";
+            }
+            else
+            {
+                pergunta = "Prévia na aba Alterações: " + est.ItensAlterar() + " de " + est.Previa.Count +
+                    " itens do catálogo seriam alterados (os outros já estão assim ou não se aplicam a este PC).\n\n" +
+                    "Serviços, tarefas agendadas, limpeza e disco também fazem parte e aparecem na janela do PowerShell e no log.\n\n" +
+                    "É criado um ponto de restauração antes, e cada ajuste pode ser desfeito na aba Alterações.\n\n" +
+                    "Aplicar a otimização recomendada?";
+            }
+            if (MessageBox.Show(pergunta, Marca.Nome, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+            await RodarFerramenta(f, false);
+        }
+
+        GrupoBackup GrupoSelecionado()
+        {
+            var g = listaBackup.SelectedItem as GrupoBackup;
+            if (g == null)
+            {
+                MessageBox.Show(estadoKit == null ? "Clique em \"Ler o estado deste PC\" primeiro." : "Selecione um ajuste na lista do backup.",
+                    Marca.Nome, MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            return g;
+        }
+
+        void VerItensGrupo_Click(object sender, RoutedEventArgs e)
+        {
+            var g = GrupoSelecionado();
+            if (g == null) return;
+            MessageBox.Show(g.Grupo + " (" + g.Script + ")\n\n" + g.ItensTexto(), Marca.Nome, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        async void RestaurarGrupo_Click(object sender, RoutedEventArgs e)
+        {
+            var g = GrupoSelecionado();
+            if (g == null) return;
+            string itens = g.ItensTexto();
+            if (itens.Length > 1500) itens = itens.Substring(0, 1500) + "\n...";
+            var r = MessageBox.Show("Restaurar só este ajuste do " + g.Script + "?\n\n" + g.Grupo + " (" + g.Quantidade + " itens)\n\n" +
+                "Voltam aos valores originais:\n" + itens, Marca.Nome, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            if (r != MessageBoxResult.Yes) return;
+
+            var f = new Ferramenta
+            {
+                Titulo = "Restaurar: " + g.Grupo,
+                Script = g.Script + ".ps1",
+                Argumentos = "-Restaurar -Grupo " + Ferramentas.Aspas(g.Grupo)
+            };
+            var execucao = await RodarFerramenta(f, false, false);
+            if (execucao == null) return;
+
+            // Confere no backup: o ajuste só sai dele quando todos os itens voltaram
+            var est = await CarregarEstado(false);
+            bool continua = est != null && est.Grupos().Any(x => x.Script == g.Script && x.Grupo == g.Grupo);
+            string situacao;
+            if (execucao.Codigo == Ferramentas.JanelaFechada) situacao = "Interrompido (janela fechada antes do fim)";
+            else if (est == null) situacao = "Concluído (não foi possível conferir o backup)";
+            else if (execucao.Codigo != 0 || continua) situacao = "Restauração INCOMPLETA: o ajuste continua no backup (veja o log)";
+            else situacao = "Restaurado (saiu do backup)";
+            execucao.Acao.Situacao = situacao;
+            SalvarAtendimento(atual, false);
         }
 
         // ------------------------------------------------------------------

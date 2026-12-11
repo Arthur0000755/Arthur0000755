@@ -32,7 +32,15 @@
     Usado junto com -Recomendado: também remove os aplicativos pré-instalados.
 
 .PARAMETER Restaurar
-    Desfaz as alterações registradas no backup.
+    Desfaz as alterações registradas no backup (tudo, ou só o que -Grupo ou
+    -Categoria escolherem).
+
+.PARAMETER Grupo
+    Usado com -Restaurar: restaura só este ajuste/item do backup (o nome que aparece
+    no [R] > [3] e na aba Alterações do AG Vexa).
+
+.PARAMETER Categoria
+    Usado com -Restaurar: restaura só esta categoria do backup.
 
 .PARAMETER Simular
     Mostra o que seria feito, sem alterar nada.
@@ -46,6 +54,7 @@
     .\Otimizar-Windows.ps1 -Recomendado -RemoverApps
     .\Otimizar-Windows.ps1 -Simular
     .\Otimizar-Windows.ps1 -Restaurar
+    .\Otimizar-Windows.ps1 -Restaurar -Grupo 'WIN-VIS-EFEITOS - Animações e transparência'
 #>
 [CmdletBinding()]
 param(
@@ -53,7 +62,9 @@ param(
     [switch]$RemoverApps,
     [switch]$Restaurar,
     [switch]$Simular,
-    [switch]$SemPontoRestauracao
+    [switch]$SemPontoRestauracao,
+    [string]$Grupo,
+    [string]$Categoria
 )
 
 $ErrorActionPreference = 'Continue'
@@ -76,7 +87,11 @@ if (-not $ehAdmin -or $ehCore) {
     # Reabre no Windows PowerShell 5.1 (necessário para Appx e Ponto de Restauração)
     # e como administrador, repassando os mesmos parâmetros.
     $argumentos = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
-    foreach ($chave in $PSBoundParameters.Keys) { $argumentos += "-$chave" }
+    foreach ($chave in $PSBoundParameters.Keys) {
+        $valor = $PSBoundParameters[$chave]
+        if ($valor -is [System.Management.Automation.SwitchParameter]) { $argumentos += "-$chave" }
+        else { $argumentos += "-$chave", "`"$valor`"" }
+    }
     $inicio = @{ FilePath = 'powershell.exe'; ArgumentList = $argumentos }
     if (-not $ehAdmin) { $inicio.Verb = 'RunAs' }
     try {
@@ -651,6 +666,7 @@ function Invoke-Restaurar([string]$Categoria, [string]$Grupo) {
         }
     }
     $r = Invoke-RestauracaoBackup -Restaurar $restaurar -Prefixo 'backup-restaurado' -Categoria $Categoria -Grupo $Grupo
+    $Script:UltimaRestauracao = $r
     if ($r.Completo -and -not ($Categoria -or $Grupo)) {
         Write-Log "Configurações originais restauradas ($($r.Total) itens). Reinicie o computador." 'OK'
     }
@@ -719,8 +735,14 @@ if (-not (Import-Backup) -and -not $Simular) {
 Write-Log "Otimizador do Windows v$Script:Versao iniciado"
 
 if ($Restaurar) {
-    Invoke-Restaurar
+    # Sem -Grupo/-Categoria restaura tudo; com eles, só a parte escolhida (aba Alterações do AG Vexa)
+    $filtro = @{}
+    if ($Grupo) { $filtro.Grupo = $Grupo }
+    if ($Categoria) { $filtro.Categoria = $Categoria }
+    $Script:UltimaRestauracao = $null
+    Invoke-Restaurar @filtro
     Show-Final
+    if ($Script:UltimaRestauracao -and -not $Script:UltimaRestauracao.Completo) { exit 1 }
     exit
 }
 

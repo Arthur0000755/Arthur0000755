@@ -164,6 +164,92 @@
                 </Grid>
             </TabItem>
 
+            <!-- ALTERAÇÕES (prévia, backup com restauração individual e diário) -->
+            <TabItem Header="  Alterações  " x:Name="abaAlteracoes">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Ler o estado deste PC" Style="{StaticResource BotaoPrimario}" Click="LerEstado_Click" />
+                            <TextBlock x:Name="txtEstadoInfo" VerticalAlignment="Center" Foreground="#5B5880" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <TextBlock x:Name="txtEstadoAvisos" Foreground="#B42318" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Cartao}" Margin="0,0,0,10" Padding="12">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="Aplicar a otimização recomendada..." Style="{StaticResource BotaoSecundario}" Click="AplicarRecomendado_Click" />
+                                <TextBlock Text="Prévia da otimização recomendada (ajustes do catálogo: valor atual e novo)" Style="{StaticResource TituloCartao}" Margin="0" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Foreground="#5B5880" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="Serviços, tarefas agendadas, limpeza e disco também fazem parte da otimização recomendada e aparecem na janela do PowerShell e no log." />
+                            <ListView x:Name="listaPrevia" BorderThickness="0">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Header="Ajuste" DisplayMemberBinding="{Binding Titulo}" Width="220" />
+                                        <GridViewColumn Header="Nível" DisplayMemberBinding="{Binding Nivel}" Width="100" />
+                                        <GridViewColumn Header="Item" DisplayMemberBinding="{Binding Item}" Width="330" />
+                                        <GridViewColumn Header="Atual" DisplayMemberBinding="{Binding Atual}" Width="100" />
+                                        <GridViewColumn Header="Novo" DisplayMemberBinding="{Binding Novo}" Width="80" />
+                                        <GridViewColumn Header="Situação" DisplayMemberBinding="{Binding Situacao}" Width="150" />
+                                        <GridViewColumn Header="Observação" DisplayMemberBinding="{Binding Observacao}" Width="240" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource Cartao}" Margin="0,0,0,10" Padding="12">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="Ver itens" Style="{StaticResource BotaoSecundario}" Click="VerItensGrupo_Click" />
+                                    <Button Content="Restaurar o selecionado..." Style="{StaticResource BotaoPrimario}" Click="RestaurarGrupo_Click" />
+                                </StackPanel>
+                                <TextBlock Text="O que pode ser desfeito (backup, por ajuste)" Style="{StaticResource TituloCartao}" Margin="0" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <ListView x:Name="listaBackup" BorderThickness="0" SelectionMode="Single" MouseDoubleClick="VerItensGrupo_Click">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Header="Otimizador" DisplayMemberBinding="{Binding Script}" Width="140" />
+                                        <GridViewColumn Header="Categoria" DisplayMemberBinding="{Binding Categoria}" Width="160" />
+                                        <GridViewColumn Header="Ajuste / item" DisplayMemberBinding="{Binding Grupo}" Width="470" />
+                                        <GridViewColumn Header="Nível" DisplayMemberBinding="{Binding Nivel}" Width="100" />
+                                        <GridViewColumn Header="Itens" DisplayMemberBinding="{Binding Quantidade}" Width="60" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Row="3" Style="{StaticResource Cartao}" Margin="0" Padding="12">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="Histórico de alterações (diário, mais recentes primeiro)" Style="{StaticResource TituloCartao}" Margin="0,0,0,6" />
+                            <ListView x:Name="listaDiario" BorderThickness="0">
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn Header="Data" DisplayMemberBinding="{Binding DataTexto}" Width="120" />
+                                        <GridViewColumn Header="Otimizador" DisplayMemberBinding="{Binding Script}" Width="130" />
+                                        <GridViewColumn Header="Ação" DisplayMemberBinding="{Binding Acao}" Width="120" />
+                                        <GridViewColumn Header="Ajuste" DisplayMemberBinding="{Binding Ajuste}" Width="190" />
+                                        <GridViewColumn Header="Item" DisplayMemberBinding="{Binding Item}" Width="330" />
+                                        <GridViewColumn Header="Antes" DisplayMemberBinding="{Binding Antes}" Width="90" />
+                                        <GridViewColumn Header="Depois" DisplayMemberBinding="{Binding Depois}" Width="90" />
+                                    </GridView>
+                                </ListView.View>
+                            </ListView>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
             <!-- RELATÓRIO -->
             <TabItem Header="  Relatório do cliente  ">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">

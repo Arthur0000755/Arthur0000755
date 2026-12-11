@@ -42,7 +42,7 @@ Describe 'Backup e restauração com o <Script>' -Tag 'Windows' -ForEach @(
 ) {
     BeforeAll {
         $funcoes = @('Invoke-Restaurar')
-        if ($Script -eq 'Otimizar-Jogos.ps1') { $funcoes += 'Set-OpcaoDirectX', 'Get-JogosCadastrados' }
+        if ($Script -eq 'Otimizar-Jogos.ps1') { $funcoes += 'Set-OpcaoDirectX', 'Get-JogosCadastrados', 'Get-AjustesExperimentaisAtivos', 'Save-AjustesExperimentaisAtivos' }
         . ([scriptblock]::Create((Get-TextoFuncoes $Script $funcoes)))
     }
     BeforeEach {
@@ -165,6 +165,37 @@ Describe 'Backup e restauração com o <Script>' -Tag 'Windows' -ForEach @(
         Invoke-Restaurar
         (Get-FileHash $script:BackupFile).Hash | Should -Be $hash
         (Get-ItemProperty $chave).A | Should -Be 1
+    }
+
+    It 'E9: -Grupo restaura só o item escolhido (aba Alterações do AG Vexa) e informa o resultado' {
+        New-ItemProperty -Path $chave -Name 'A' -Value 1 -PropertyType DWord | Out-Null
+        New-ItemProperty -Path $chave -Name 'B' -Value 2 -PropertyType DWord | Out-Null
+        Set-Reg $chave 'A' 10
+        Set-Reg $chave 'B' 20
+        $grupo = Get-GrupoEntrada (Get-EntradaBackup 'Registry' $chave 'A')
+        $Script:UltimaRestauracao = $null
+
+        Invoke-Restaurar -Grupo $grupo
+
+        (Get-ItemProperty $chave).A | Should -Be 1
+        (Get-ItemProperty $chave).B | Should -Be 20
+        $Script:UltimaRestauracao.Completo | Should -BeTrue
+        $Script:UltimaRestauracao.Total | Should -Be 1
+        Restart-Script
+        @(Get-EntradasBackup | ForEach-Object Name) | Should -Be @('B')
+    }
+
+    It 'E9: -Grupo com falha deixa o item no backup e marca a restauração como incompleta' {
+        New-ItemProperty -Path $chave -Name 'B' -Value 20 -PropertyType DWord | Out-Null
+        Add-Backup @{ Kind = 'Registry'; Path = $chave; Name = 'B'; Existed = $true; Value = 'corrompido'; Type = 'DWord' } | Should -BeTrue
+        $grupo = Get-GrupoEntrada (Get-EntradaBackup 'Registry' $chave 'B')
+        $hash = (Get-FileHash $script:BackupFile).Hash
+        $Script:UltimaRestauracao = $null
+
+        Invoke-Restaurar -Grupo $grupo
+
+        $Script:UltimaRestauracao.Completo | Should -BeFalse
+        (Get-FileHash $script:BackupFile).Hash | Should -Be $hash
     }
 
     It 'no modo simulação não grava nada nem cria backup' {
