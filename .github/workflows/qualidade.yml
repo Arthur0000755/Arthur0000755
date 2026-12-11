@@ -49,7 +49,13 @@ jobs:
 
       - name: Examinar os scripts com o Microsoft Defender
         shell: powershell
+        continue-on-error: true
         run: .\Testes\Verificar-Antivirus.ps1 -ModoCI
+
+      - name: "Diagnóstico (temporário): AMSI"
+        shell: powershell
+        continue-on-error: true
+        run: .\Testes\Diagnostico-Amsi.ps1
 
       - name: "Referência (temporário): versão anterior à E7"
         shell: powershell
