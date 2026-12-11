@@ -39,6 +39,16 @@ jobs:
           name: resultados-testes
           path: ${{ runner.temp }}/resultados
 
+  antivirus:
+    name: Antivírus (Microsoft Defender)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Examinar os scripts com o Microsoft Defender
+        shell: powershell
+        run: .\Testes\Verificar-Antivirus.ps1 -ModoCI
+
   programa:
     name: Programa AG Vexa (.NET Framework 4.8)
     runs-on: windows-latest
