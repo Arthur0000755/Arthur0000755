@@ -4,9 +4,13 @@
     Examina os scripts do kit com o Microsoft Defender (o antivírus do próprio Windows).
 
 .DESCRIPTION
-    Usa o MpCmdRun.exe, a ferramenta de linha de comando do Defender, para examinar
-    cada arquivo do kit, sem remover nada (-DisableRemediation). Mostra o resultado
-    de cada arquivo e termina com código 1 se algum for acusado.
+    Dois exames:
+      1. Arquivo: o MpCmdRun.exe (linha de comando do Defender) examina cada arquivo,
+         sem remover nada (-DisableRemediation).
+      2. AMSI: o mesmo exame que o PowerShell faz antes de rodar um script (foi ele que
+         bloqueou o Otimizar-Jogos.ps1). O código de cada script é só COMPILADO dentro
+         de uma função que nunca é chamada: nada do kit é executado.
+    Termina com código 1 se algum arquivo for acusado.
 
     Não desliga o Defender nem cria exclusões. No CI (-ModoCI) remove as exclusões de
     pasta que a imagem do GitHub traz, para o exame valer; isso só acontece na
@@ -46,6 +50,13 @@ if ($ModoCI) {
     }
     Write-Host 'Atualizando as definições do Defender...'
     & $mpcmd -SignatureUpdate | Out-Host
+    # O exame AMSI só funciona com a proteção em tempo real ligada (a imagem do CI vem com ela desligada)
+    try {
+        Set-MpPreference -DisableRealtimeMonitoring $false -MAPSReporting Advanced -ErrorAction Stop
+    } catch {
+        Write-Host "Não foi possível ligar a proteção em tempo real: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    Start-Sleep -Seconds 5
 }
 
 $status = Get-MpComputerStatus
@@ -75,6 +86,43 @@ foreach ($a in $arquivos) {
     }
 }
 Remove-Item -LiteralPath $destino -Recurse -Force -ErrorAction SilentlyContinue
+
+# Exame AMSI: compila cada script num processo separado, dentro de uma função que não é chamada
+$status = Get-MpComputerStatus
+if (-not $status.RealTimeProtectionEnabled) {
+    Write-Host 'Exame AMSI NÃO realizado: a proteção em tempo real está desligada nesta máquina.' -ForegroundColor Yellow
+} else {
+    Write-Host 'Exame AMSI (o mesmo que o PowerShell faz antes de rodar um script):'
+    $compilar = {
+        param($Caminho)
+        $texto = [IO.File]::ReadAllText($Caminho)
+        try {
+            $bloco = [ScriptBlock]::Create("function Test-ConteudoKit {`n$texto`n}")
+            & $bloco
+            'OK'
+        } catch {
+            if ("$($_.FullyQualifiedErrorId) $($_.Exception.Message)" -match 'MaliciousContent|antivírus|antivirus|malicious') { 'ACUSADO' }
+            else { "ERRO: $($_.Exception.Message)" }
+        }
+    }
+    foreach ($a in @($arquivos | Where-Object { $_.Extension -in '.ps1', '.psm1' })) {
+        $resultado = (& powershell.exe -NoProfile -Command $compilar -args $a.FullName | Select-Object -Last 1)
+        if ($resultado -eq 'OK') {
+            Write-Host ('  [OK]       {0}' -f $a.Name) -ForegroundColor Green
+        } elseif ($resultado -eq 'ACUSADO') {
+            Write-Host ('  [ACUSADO]  {0}: bloqueado pelo AMSI' -f $a.Name) -ForegroundColor Red
+            $acusados += $a.Name
+        } else {
+            Write-Host ('  [ERRO]     {0}: {1}' -f $a.Name, $resultado) -ForegroundColor Yellow
+            $acusados += $a.Name
+        }
+    }
+    $deteccoes = @(Get-MpThreatDetection -ErrorAction SilentlyContinue)
+    foreach ($d in $deteccoes) {
+        $nome = (Get-MpThreat -ThreatID $d.ThreatID -ErrorAction SilentlyContinue).ThreatName
+        Write-Host ("  Detecção registrada: {0} em {1}" -f $nome, ($d.Resources -join ', ')) -ForegroundColor Red
+    }
+}
 
 if ($acusados.Count -gt 0) {
     Write-Host "Acusado(s) ou sem exame: $($acusados -join ', ')" -ForegroundColor Red
