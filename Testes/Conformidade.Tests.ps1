@@ -423,3 +423,32 @@ Describe 'Conformidade: Sessão de Jogo' -Tag 'Conformidade' {
         $texto | Should -Match 'Start-Service'
     }
 }
+
+Describe 'Conformidade: antivírus (E7)' -Tag 'Conformidade' {
+    It 'nenhum script baixa arquivos da internet (o PresentMon é baixado pelo técnico)' {
+        Find-CodigoProibido '(?i)Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|DownloadFile|DownloadString|Start-BitsTransfer|bitsadmin|certutil' | Should -BeNullOrEmpty
+    }
+    # A saída do PresentMon é lida pelo próprio contador de FPS (CreateNoWindow), que fica visível
+    It 'nenhum script abre janelas escondidas' {
+        Find-CodigoProibido '(?i)WindowStyle\s+Hidden|\s-w\s+h(idden)?\b' | Should -BeNullOrEmpty
+    }
+    It 'nenhum script cria exclusões no Defender (C7)' {
+        Find-CodigoProibido '(?i)Add-MpPreference|Set-MpPreference.*Exclusion' | Should -BeNullOrEmpty
+    }
+    It 'a tarefa do modo automático é visível, na conta do usuário, ao fazer login e sem Bypass' {
+        $texto = Get-TextoFuncoes 'Otimizar-Jogos.ps1' @('Install-ModoAutomatico')
+        $texto | Should -Match 'New-ScheduledTaskTrigger\s+-AtLogOn'
+        $texto | Should -Not -Match '-AtStartup'
+        $texto | Should -Match 'LogonType\s+Interactive'
+        $texto | Should -Not -Match "(?i)'SYSTEM'|S-1-5-18|ServiceAccount"
+        $texto | Should -Match 'WindowStyle Minimized'
+        $texto | Should -Not -Match '(?i)Bypass'
+    }
+    It 'o PresentMon só é usado com a assinatura digital da Intel' {
+        $texto = Get-TextoFuncoes 'Otimizar-Jogos.ps1' @('Get-PresentMon', 'Test-AssinaturaPresentMon')
+        $texto | Should -Match 'Test-AssinaturaPresentMon \$local\.FullName'
+        $texto | Should -Match 'Get-AuthenticodeSignature'
+        $texto | Should -Match "Status -ne 'Valid'"
+        $texto | Should -Match 'O=Intel Corporation'
+    }
+}
