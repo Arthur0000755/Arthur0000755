@@ -105,6 +105,20 @@ if (-not $status.RealTimeProtectionEnabled) {
             else { "ERRO: $($_.Exception.Message)" }
         }
     }
+    # Controle: a frase de teste oficial do AMSI (inofensiva, existe para isso) TEM de ser acusada;
+    # se não for, o exame AMSI desta máquina não funciona e o resultado abaixo não vale nada.
+    # A frase é montada em partes só para este arquivo não ser acusado no PC de quem baixa o kit.
+    $controle = & powershell.exe -NoProfile -Command {
+        $frase = 'AMSI Test Sample: ' + '7e72c3ce-861b-4339-8740-0ac1484c1386'
+        try { & ([ScriptBlock]::Create("function Test-Controle {`n'$frase'`n}")); 'OK' }
+        catch { if ("$($_.FullyQualifiedErrorId) $($_.Exception.Message)" -match 'MaliciousContent|antivírus|antivirus|malicious') { 'ACUSADO' } else { "ERRO: $($_.Exception.Message)" } }
+    } | Select-Object -Last 1
+    if ($controle -eq 'ACUSADO') {
+        Write-Host '  [CONTROLE] frase de teste do AMSI acusada: o exame AMSI está funcionando' -ForegroundColor Green
+    } else {
+        Write-Host "  [CONTROLE] a frase de teste do AMSI NÃO foi acusada ($controle): o exame AMSI não está funcionando" -ForegroundColor Red
+        $acusados += 'controle do AMSI'
+    }
     foreach ($a in @($arquivos | Where-Object { $_.Extension -in '.ps1', '.psm1' })) {
         $resultado = (& powershell.exe -NoProfile -Command $compilar -args $a.FullName | Select-Object -Last 1)
         if ($resultado -eq 'OK') {

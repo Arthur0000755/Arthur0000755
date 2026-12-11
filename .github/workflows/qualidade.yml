@@ -44,10 +44,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Examinar os scripts com o Microsoft Defender
         shell: powershell
         run: .\Testes\Verificar-Antivirus.ps1 -ModoCI
+
+      - name: "Referência (temporário): versão anterior à E7"
+        shell: powershell
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\anterior" | Out-Null
+          cmd /c "git show d1e137d:Otimizar-Jogos.ps1 > %RUNNER_TEMP%\anterior\Otimizar-Jogos.ps1"
+          .\Testes\Verificar-Antivirus.ps1 -Pasta "$env:RUNNER_TEMP\anterior"
 
   programa:
     name: Programa AG Vexa (.NET Framework 4.8)

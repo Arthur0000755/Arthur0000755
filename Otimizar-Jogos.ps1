@@ -1552,7 +1552,7 @@ function Install-ModoAutomatico {
         }
         if (Get-TarefaAutomatica) { Stop-ScheduledTask -TaskName $Script:NomeTarefa -ErrorAction SilentlyContinue }
         # Os arquivos copiados de um download/pendrive ficam marcados como vindos da internet:
-        # desbloqueados aqui, a tarefa roda com a política RemoteSigned (sem "Bypass")
+        # desbloqueados aqui, a tarefa roda com a política RemoteSigned
         foreach ($arquivo in @($Script:ScriptInstalado, (Join-Path $Script:DataDir 'KitComum.psm1'))) {
             Unblock-File -LiteralPath $arquivo -ErrorAction SilentlyContinue
         }
